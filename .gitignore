@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+**/target/
+**/node_modules/
+**/dist/
+**/playwright-report/
+**/test-results/
+.local/
+*.dump
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+.DS_Store
+~$*.docx

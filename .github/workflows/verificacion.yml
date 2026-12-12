@@ -1,0 +1,109 @@
+name: Verificación controlada de APARTA
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: aparta
+          POSTGRES_DB: aparta_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aparta -d aparta_ci"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      APARTA_TEST_DB_URL: jdbc:postgresql://127.0.0.1:5432/aparta_ci
+      APARTA_TEST_DB_USER: aparta
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Herramientas de seguridad
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/aparta-security"
+          cd "$RUNNER_TEMP/aparta-security"
+          curl -fsSLo osv-scanner https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  osv-scanner' | sha256sum -c -
+          chmod +x osv-scanner
+          curl -fsSLo gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          echo "$RUNNER_TEMP/aparta-security" >> "$GITHUB_PATH"
+      - name: Escaneo de secretos
+        run: gitleaks dir . --redact --max-archive-depth=1
+      - name: Frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm test
+          npm run build
+          npm audit --audit-level=high
+      - name: Backend, análisis estático y SBOM
+        run: bash backend/mvnw -f backend/pom.xml -B -ntp verify spotbugs:check
+      - name: Análisis de dependencias Java
+        run: osv-scanner scan source --lockfile=backend/target/classes/META-INF/sbom/application.cdx.json
+      - name: Instalar navegador de pruebas
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Recorrido de navegador en ambiente sintético
+        shell: bash
+        run: |
+          set -euo pipefail
+          export APARTA_MODE=local
+          export DATABASE_URL="$APARTA_TEST_DB_URL" DATABASE_USER="$APARTA_TEST_DB_USER"
+          export SESSION_SECRET="$(openssl rand -base64 32)"
+          export APARTA_TEST_PASSWORD="$(openssl rand -base64 24)"
+          export APARTA_TEST_PASSWORD_2="$(openssl rand -base64 24)"
+          echo "::add-mask::$SESSION_SECRET"
+          echo "::add-mask::$APARTA_TEST_PASSWORD"
+          echo "::add-mask::$APARTA_TEST_PASSWORD_2"
+          java -jar backend/target/aparta-0.1.0-SNAPSHOT.jar > "$RUNNER_TEMP/aparta-ci.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:8080/actuator/health > /dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/actuator/health
+          npm --prefix frontend run test:e2e
+      - name: Evidencia y artefacto revisable
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: aparta-verificacion
+          path: |
+            backend/target/aparta-0.1.0-SNAPSHOT.jar
+            backend/target/classes/META-INF/sbom/application.cdx.json
+            backend/target/surefire-reports/TEST-*.xml
+            backend/target/failsafe-reports/TEST-*.xml
+            backend/target/spotbugsXml.xml
+          if-no-files-found: ignore
+          retention-days: 7
