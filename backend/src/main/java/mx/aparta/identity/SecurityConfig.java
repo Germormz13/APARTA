@@ -3,9 +3,8 @@ package mx.aparta.identity;
 import jakarta.servlet.DispatcherType;
 import mx.aparta.shared.AppConfig;
 import mx.aparta.shared.RequestGuard;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.jackson.autoconfigure.JsonFactoryBuilderCustomizer;
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -14,16 +13,22 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
+import org.springframework.web.util.HttpSessionMutexListener;
 import tools.jackson.core.StreamReadConstraints;
 
 @Configuration
 class SecurityConfig {
-    private static final Logger LOG = LoggerFactory.getLogger(SecurityConfig.class);
 
     @Bean
     PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(12);
+    }
+
+    @Bean
+    ServletListenerRegistrationBean<HttpSessionMutexListener> sessionMutex() {
+        return new ServletListenerRegistrationBean<>(new HttpSessionMutexListener());
     }
 
     @Bean
@@ -35,24 +40,28 @@ class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, AppConfig config, RequestGuard guard) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, AppConfig config, RequestGuard guard, AccountAccess accounts) throws Exception {
         http.authorizeHttpRequests(auth -> auth
                 .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.FORWARD).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/auth/csrf", "/api/config", "/api/public/*").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/webhooks/pey", "/api/public/*/simular").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/registration", "/api/registration/verify",
+                        "/api/registration/finish", "/api/registration/cancel", "/api/account/email/challenges",
+                        "/api/account/email/verifications", "/api/mfa/options", "/api/mfa/verify",
+                        "/api/recovery/start", "/api/recovery/proof", "/api/recovery/finish").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/registration").permitAll()
+                .requestMatchers("/api/reviews", "/api/reviews/**").hasRole("ACCOUNT_REVIEW")
+                .requestMatchers("/api/support/**").hasRole("ACCOUNT_SUPPORT")
+                .requestMatchers("/api/account", "/api/account/**").hasAnyRole("MERCHANT", "ACCOUNT_REVIEW", "ACCOUNT_SUPPORT")
                 .requestMatchers("/api/**").hasRole("MERCHANT")
                 .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/p", "/nuevo", "/historial",
-                        "/pedidos/*", "/actuator/health", "/favicon.svg", "/marca.jpg").permitAll()
+                        "/pedidos/*", "/registro", "/acceso-seguro", "/recuperar", "/cuenta", "/actuator/health",
+                        "/favicon.svg", "/marca.jpg").permitAll()
                 .anyRequest().denyAll());
-        http.csrf(csrf -> csrf.ignoringRequestMatchers(request -> request.getMethod().equals("POST")
-                && request.getRequestURI().equals("/api/webhooks/pey")));
-        http.formLogin(login -> login.loginPage("/").loginProcessingUrl("/api/auth/login").permitAll()
-                .successHandler((request, response, auth) -> {
-                    LOG.info("event=login actor={} correlation_id={}", auth.getName(), RequestGuard.correlation());
-                    response.setStatus(204);
-                })
-                .failureHandler((request, response, failure) ->
-                        guard.reject(response, 401, "Usuario o contraseña inválidos.")));
+        http.securityContext(context -> context.securityContextRepository(accounts.contexts()));
+        http.addFilterAfter(accounts.validator(), SecurityContextHolderFilter.class);
+        http.csrf(csrf -> csrf.csrfTokenRepository(accounts.csrf()).ignoringRequestMatchers(request ->
+                request.getMethod().equals("POST") && request.getRequestURI().equals("/api/webhooks/pey")));
         http.logout(logout -> logout.logoutUrl("/api/auth/logout").deleteCookies("APARTA_SESSION")
                 .logoutSuccessHandler((request, response, auth) -> response.setStatus(204)));
         http.sessionManagement(sessions -> sessions.sessionFixation().changeSessionId());

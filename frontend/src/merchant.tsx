@@ -6,6 +6,7 @@ import { ApiError, read, write, type Config, type Dashboard, type OrderStatus, t
 import { money, orderLabels } from './format'
 import { Brand, Feedback, Heading, Loading, ModeNotice, OrderTable, SummaryCards, useResource } from './ui'
 import { NewOrder, OrderDetail } from './orders'
+import { loginPassword, passkey, StepTitle } from './account-flow'
 
 export function MerchantApp() {
   const session = useResource<Session>('/api/session')
@@ -28,7 +29,7 @@ export function MerchantApp() {
   }
 
   if (!session.data && unauthenticated) {
-    return <Login signedIn={session.reload} mode={settings.data?.mode} />
+    return <Login signedIn={session.reload} config={settings.data} />
   }
   if (!session.data) {
     return <main className="initial" id="main" tabIndex={-1}>
@@ -52,12 +53,17 @@ export function MerchantApp() {
             : location.pathname.startsWith('/pedidos/') ? 'Detalle' : 'Panel'}</span>
         <div className="account"><span className="avatar" aria-hidden="true">{session.data.name.slice(0, 1)}</span>
           <span>{session.data.name}</span>
+          {session.data.registered && <Link className="icon-button" to="/cuenta" aria-label="Mi cuenta" title="Mi cuenta">
+            <ShieldCheck size={18} aria-hidden="true" /></Link>}
           <button aria-label="Cerrar sesión" title="Cerrar sesión" className="icon-button" onClick={logout} disabled={loggingOut}>
             <LogOut size={18} aria-hidden="true" />
           </button></div>
       </header>
       <main className="content" id="main" tabIndex={-1}>
         {settings.data?.mode === 'local' && <ModeNotice />}
+        {session.data.registered && !session.data.canCharge && <p role="status" className="mode-notice">
+          Puedes preparar pedidos. Para generar cobros, vincula un receptor vigente. <Link to="/cuenta">Mi cuenta</Link>
+        </p>}
         {logoutError != null && <Feedback error={logoutError} />}
         <Routes>
           <Route index element={<Overview />} />
@@ -71,23 +77,29 @@ export function MerchantApp() {
   </div>
 }
 
-function Login({ signedIn, mode }: { signedIn: () => void; mode?: string }) {
+function Login({ signedIn, config }: { signedIn: () => void; config?: Config }) {
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const [passwordVisible, setPasswordVisible] = useState(false)
+  const [needsMfa, setNeedsMfa] = useState(false)
+  const [startOnTrustedOrigin, setStartOnTrustedOrigin] = useState(false)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     setBusy(true)
     setError(undefined)
     try {
-      await write<void>('/api/auth/login', new URLSearchParams({
-        username: String(form.get('username')), password: String(form.get('password')),
-      }))
+      const result = await loginPassword(String(form.get('username')), String(form.get('password')))
+      if (result?.mfa) {
+        setStartOnTrustedOrigin(Boolean(config?.accountOrigin && config.accountOrigin !== window.location.origin))
+        setNeedsMfa(true)
+        return
+      }
       await read<Session>('/api/session')
       signedIn()
     } catch (failure) {
       setError(failure)
+    } finally {
       setBusy(false)
     }
   }
@@ -97,22 +109,48 @@ function Login({ signedIn, mode }: { signedIn: () => void; mode?: string }) {
       <div className="login-form-area">
         <img className="login-logo" src="/marca.jpg" alt="APARTA" width="98" height="78" />
         <Heading title="Acceso a comercios" detail="Inicia sesión para gestionar tus pedidos y anticipos." />
-        {mode === 'local' && <ModeNotice />}
+        {config?.mode === 'local' && <ModeNotice />}
         {error != null && <Feedback error={error} />}
-        <form className="form" onSubmit={submit}>
+        {needsMfa ? <section className="account-card">
+          <StepTitle>Verifica con tu dispositivo</StepTitle>
+          {startOnTrustedOrigin ? <a className="button primary" href={config?.accountOrigin + '/acceso-seguro'}>Continuar en localhost</a> :
+            <button className="button primary" disabled={busy} onClick={async () => {
+              setBusy(true)
+              setError(undefined)
+              try {
+                await passkey('LOGIN')
+                try {
+                  await read<Session>('/api/session')
+                  signedIn()
+                } catch (failure) {
+                  if (failure instanceof ApiError && failure.status === 403) window.location.assign('/cuenta')
+                  else throw failure
+                }
+              } catch (failure) {
+                setError(failure)
+              } finally {
+                setBusy(false)
+              }
+            }}>Usar passkey</button>}
+          <button className="button outline" disabled={busy} onClick={() => setNeedsMfa(false)}>Volver a ingresar contraseña</button>
+        </section> : <form className="form" onSubmit={submit}>
           <label htmlFor="username">Usuario</label>
           <input id="username" name="username" autoComplete="username" maxLength={120} required />
           <label htmlFor="password">Contraseña</label>
           <div className="password-control">
             <input id="password" name="password" type={passwordVisible ? 'text' : 'password'} autoComplete="current-password"
-              maxLength={72} required />
+              maxLength={config?.secureAccounts ? 256 : 72} required />
             <button type="button" className="icon-button" aria-label={passwordVisible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
               onClick={() => setPasswordVisible(value => !value)}>{passwordVisible ? <EyeOff size={19} /> : <Eye size={19} />}</button>
           </div>
           <button type="submit" className="button primary login-submit" disabled={busy}>
             {busy ? 'Iniciando sesión…' : 'Iniciar sesión'}<ArrowRight size={18} aria-hidden="true" />
           </button>
-        </form>
+        </form>}
+        {config?.secureAccounts && <div className="account-login-links">
+          {config.registration && <Link className="button outline" to="/registro">Crear cuenta</Link>}
+          <Link to="/recuperar">Recuperar acceso</Link>
+        </div>}
       </div>
     </main>
     <div className="login-feature">

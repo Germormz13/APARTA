@@ -10,19 +10,27 @@ import org.springframework.web.bind.annotation.RestController;
 class SessionApi {
     private final Merchants merchants;
     private final AppConfig config;
+    private final AccountSettings accounts;
 
-    SessionApi(Merchants merchants, AppConfig config) {
+    SessionApi(Merchants merchants, AppConfig config, AccountSettings accounts) {
         this.merchants = merchants;
         this.config = config;
+        this.accounts = accounts;
     }
 
-    record Session(String name) {}
-    record PublicConfig(String mode, String privacyUrl, String termsUrl) {}
+    record Session(String name, boolean registered, boolean canCharge) {}
+    record PublicConfig(String mode, String privacyUrl, String termsUrl, boolean registration,
+                        boolean secureAccounts, boolean bankOnboarding, boolean bankChanges, String accountNotice,
+                        String accountOrigin) {}
     record Csrf(String headerName, String token) {}
 
     @GetMapping("/api/session")
     Session current(Principal principal) {
-        return new Session(merchants.actor(principal.getName()).name());
+        var actor = merchants.actor(principal.getName());
+        return new Session(actor.name(),
+                principal instanceof org.springframework.security.core.Authentication authentication
+                        && authentication.getPrincipal() instanceof AccountAccess.Owner,
+                actor.bankAccount() != null);
     }
 
     @GetMapping("/api/auth/csrf")
@@ -32,6 +40,8 @@ class SessionApi {
 
     @GetMapping("/api/config")
     PublicConfig settings() {
-        return new PublicConfig(config.mode(), config.privacyUrl(), config.termsUrl());
+        return new PublicConfig(config.mode(), config.privacyUrl(), config.termsUrl(), accounts.registration(),
+                accounts.accounts(), accounts.onboarding() && accounts.capture(), accounts.replacements() && accounts.capture(),
+                AccountSettings.NOTICE, accounts.accounts() ? accounts.origin() : null);
     }
 }

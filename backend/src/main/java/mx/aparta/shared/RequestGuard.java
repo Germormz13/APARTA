@@ -62,6 +62,9 @@ public class RequestGuard extends OncePerRequestFilter {
                 }
             } else if (path.startsWith("/api/public/") && !allow("public:" + request.getRemoteAddr(), 120)) {
                 reject(response, 429, "Demasiadas consultas. Espera un minuto.");
+            } else if (path.startsWith("/api/account/") && request.getMethod().equals("POST")
+                    && !allow("account:post:" + request.getRemoteAddr(), 160)) {
+                reject(response, 429, "Demasiadas solicitudes. Espera un minuto.");
             } else {
                 chain.doFilter(request, response);
             }
@@ -74,10 +77,14 @@ public class RequestGuard extends OncePerRequestFilter {
         String user = request.getParameter("username");
         String password = request.getParameter("password");
         return user != null && !user.isBlank() && user.length() <= 120 && password != null && !password.isEmpty()
-                && password.getBytes(StandardCharsets.UTF_8).length <= 72;
+                && password.getBytes(StandardCharsets.UTF_8).length <= 512;
     }
 
-    public synchronized boolean allow(String key, int maximum) {
+    public boolean allow(String key, int maximum) {
+        return allow(key, maximum, 60);
+    }
+
+    public synchronized boolean allow(String key, int maximum, int seconds) {
         long now = clock.millis();
         if (now >= nextCleanup) {
             buckets.values().removeIf(bucket -> bucket.until <= now);
@@ -88,7 +95,7 @@ public class RequestGuard extends OncePerRequestFilter {
             return false;
         }
         if (bucket == null || bucket.until <= now) {
-            buckets.put(key, new Bucket(now + 60_000, 1));
+            buckets.put(key, new Bucket(now + seconds * 1000L, 1));
             return true;
         }
         return ++bucket.count <= maximum;

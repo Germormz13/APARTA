@@ -1,8 +1,12 @@
 export type OrderStatus = 'PENDIENTE_ANTICIPO' | 'ANTICIPADO' | 'LIQUIDADO' | 'CANCELADO'
 export type PaymentType = 'ANTICIPO' | 'SALDO'
 export type PaymentStatus = 'CREANDO' | 'PENDIENTE' | 'INCIERTO' | 'CONFIRMADO' | 'FALLIDO' | 'EXPIRADO' | 'REVISION'
-export type Session = { name: string }
-export type Config = { mode: string; privacyUrl: string; termsUrl: string }
+export type Session = { name: string; registered?: boolean; canCharge?: boolean }
+export type Config = {
+  mode: string; privacyUrl: string; termsUrl: string
+  registration?: boolean; secureAccounts?: boolean; bankOnboarding?: boolean; bankChanges?: boolean
+  accountNotice?: string; accountOrigin?: string
+}
 
 export type OrderRow = {
   id: string; description: string; status: OrderStatus; createdAt: string
@@ -43,7 +47,9 @@ export async function read<T>(path: string, options: RequestInit = {}): Promise<
     const body: { message?: string; correlationId?: string } = await response.json().catch(() => ({}))
     throw new ApiError(response.status, body.message || 'La solicitud no se pudo completar.', body.correlationId)
   }
-  return response.status === 204 ? undefined as T : response.json()
+  if (response.status === 204) return undefined as T
+  const body = await response.text()
+  return body ? JSON.parse(body) as T : undefined as T
 }
 
 export async function write<T>(path: string, payload?: unknown, key?: string): Promise<T> {

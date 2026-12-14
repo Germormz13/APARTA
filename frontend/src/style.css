@@ -176,6 +176,35 @@ dd { margin: 0; }
 .form { display: grid; gap: .44rem; }
 .form label:not(.radio), .filters label, .share-box > label, legend { font-size: .87rem; font-weight: 650; }
 .form > label:not(:first-child) { margin-top: .5rem; }
+
+.account-page { min-height: 100vh; padding: clamp(1rem, 4vw, 2.5rem); }
+.account-navigation { max-width: 760px; margin: 0 auto 1.65rem; display: flex; align-items: center; gap: 1rem;
+  justify-content: space-between; flex-wrap: wrap; }
+.account-surface { display: grid; gap: 1rem; max-width: 660px; margin: 0 auto; }
+.account-surface .page-heading, .account-surface .mode-notice { margin-block: 0; }
+.account-card { min-width: 0; border: 1px solid var(--line); border-radius: 1rem; background: #fff;
+  padding: clamp(1rem, 4vw, 1.5rem); display: grid; gap: .85rem; overflow-wrap: anywhere; }
+.account-card :where(h2, h3, p) { margin: 0; }
+.account-card .form > .button, .account-card > .button { justify-self: start; margin-top: .3rem; }
+.account-card :where(input, select) { min-width: 0; }
+.account-card .button { white-space: normal; text-align: center; }
+.account-toolbar, .account-login-links { display: flex; flex-wrap: wrap; gap: .6rem 1rem; }
+.account-login-links { margin-top: 1.15rem; }
+.account-consent, .account-proof { display: grid; gap: .65rem; padding: .85rem 0; border-top: 1px solid var(--line); }
+.account-actions > summary, .account-consent summary { cursor: pointer; font-weight: 650; }
+.account-actions[open] > summary { margin-bottom: .65rem; }
+.account-check { display: flex; align-items: flex-start; gap: .6rem; }
+.account-check input { width: 1.15rem; min-height: 1.15rem; height: 1.15rem; margin-top: .15rem; flex: none; }
+.account-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: .8rem; margin: 0; }
+.account-details dd { margin: .12rem 0 0; font-weight: 650; }
+.account-details dt, .account-activity time { font-size: .87rem; color: var(--muted); }
+.account-activity, .recovery-codes { margin: 0; padding-left: 1.3rem; }
+.account-activity li { margin-bottom: .45rem; }
+.account-activity time { display: block; }
+.bank-status { background: #e7f4ef; color: #102a43; padding: .8rem; border-radius: .7rem; }
+.bank-status p { margin-top: .25rem; }
+.bank-state { display: flex; align-items: center; gap: .4rem; color: var(--green); }
+.candidate-value { overflow-wrap: anywhere; }
 input:not([type="radio"]):not([type="checkbox"]), select {
   min-width: 0; width: 100%; min-height: 42px; border: 1px solid #bdcce0; color: var(--ink);
   background: white; border-radius: 8px; padding: .5rem .65rem;

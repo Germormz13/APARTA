@@ -82,12 +82,34 @@ jobs:
           export SESSION_SECRET="$(openssl rand -base64 32)"
           export APARTA_TEST_PASSWORD="$(openssl rand -base64 24)"
           export APARTA_TEST_PASSWORD_2="$(openssl rand -base64 24)"
+          export APARTA_ACCOUNT_SECRET="$(openssl rand -base64 32)"
+          export APARTA_MAIL_OPERATOR_PASSWORD="$(openssl rand -hex 24)"
+          export APARTA_MAIL_MODE=capture APARTA_REGISTRATION_ENABLED=true
+          export APARTA_BANK_ONBOARDING_ENABLED=true APARTA_BANK_CHANGES_ENABLED=true
+          export APARTA_RECEIVER_SWEEP_MS=500
+          export APARTA_E2E_ORIGIN=http://localhost:8080
+          export APARTA_E2E_DB=postgresql://aparta@127.0.0.1:5432/aparta_ci
+          export APARTA_E2E_LOG="$RUNNER_TEMP/aparta-ci.log"
           echo "::add-mask::$SESSION_SECRET"
           echo "::add-mask::$APARTA_TEST_PASSWORD"
           echo "::add-mask::$APARTA_TEST_PASSWORD_2"
-          java -jar backend/target/aparta-0.1.0-SNAPSHOT.jar > "$RUNNER_TEMP/aparta-ci.log" 2>&1 &
+          echo "::add-mask::$APARTA_ACCOUNT_SECRET"
+          echo "::add-mask::$APARTA_MAIL_OPERATOR_PASSWORD"
+          mail="aparta-correo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          app_pid=
+          cleanup() {
+            if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; fi
+            docker stop "$mail" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          MP_UI_AUTH="operador:$APARTA_MAIL_OPERATOR_PASSWORD" docker run --rm -d --name "$mail" \
+            -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 \
+            -e MP_UI_AUTH -e MP_ALLOWED_HOSTS=127.0.0.1,localhost \
+            -e MP_MAX_AGE=1h -e MP_DISABLE_VERSION_CHECK=true \
+            --cap-drop ALL --security-opt no-new-privileges \
+            axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721 >/dev/null
+          java -jar backend/target/aparta-0.1.0-SNAPSHOT.jar > "$APARTA_E2E_LOG" 2>&1 &
           app_pid=$!
-          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
           for attempt in {1..30}; do
             if curl -fsS http://127.0.0.1:8080/actuator/health > /dev/null; then break; fi
             sleep 2

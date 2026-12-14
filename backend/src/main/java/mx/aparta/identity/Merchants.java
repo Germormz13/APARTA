@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import mx.aparta.receivers.ReceiverRecords;
 import mx.aparta.shared.ApiProblem;
 import mx.aparta.shared.AppConfig;
 import org.springframework.boot.ApplicationArguments;
@@ -25,15 +26,20 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
     private final AppConfig config;
     private final ObjectMapper json;
     private final PasswordEncoder encoder;
+    private final ReceiverRecords receivers;
+    private final AccountIdentifiers identifiers;
 
     public record Actor(UUID id, String name, String bankAccount) {}
     record Provisioned(UUID id, String login, String displayName, String passwordHash, String bankAccount) {}
 
-    public Merchants(JdbcClient jdbc, AppConfig config, ObjectMapper json, PasswordEncoder encoder) {
+    public Merchants(JdbcClient jdbc, AppConfig config, ObjectMapper json, PasswordEncoder encoder,
+                     ReceiverRecords receivers, AccountIdentifiers identifiers) {
         this.jdbc = jdbc;
         this.config = config;
         this.json = json;
         this.encoder = encoder;
+        this.receivers = receivers;
+        this.identifiers = identifiers;
     }
 
     @Override
@@ -49,7 +55,7 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
         if (!config.mode().equals("disabled") && accounts.isEmpty()) {
             throw new IllegalStateException("Configura al menos un comercio para el ambiente");
         }
-        jdbc.sql("UPDATE merchants SET enabled = false WHERE enabled").update();
+        jdbc.sql("UPDATE merchants SET enabled = false WHERE enabled AND origin='CONFIG'").update();
         for (Provisioned account : accounts) {
             if (account.id() == null || account.login() == null || !normalize(account.login()).matches("[a-z0-9._@+\\-]{3,120}")
                     || account.displayName() == null || account.displayName().isBlank()
@@ -58,14 +64,23 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
                     || (config.mode().equals("pey") && !AppConfig.ulid(account.bankAccount()))) {
                 throw new IllegalArgumentException("La configuración de un comercio es inválida");
             }
-            jdbc.sql("""
+            String login = normalize(account.login());
+            identifiers.lock("login", login);
+            if (identifiers.usernameReserved(login)) {
+                throw new IllegalStateException("El usuario configurado tiene una reserva de alta vigente");
+            }
+            int provisioned = jdbc.sql("""
                     INSERT INTO merchants (id, login, display_name, password_hash, bank_account, enabled)
                     VALUES (:id, :login, :name, :hash, :bank, true)
                     ON CONFLICT (id) DO UPDATE SET login=excluded.login, display_name=excluded.display_name,
                         password_hash=excluded.password_hash, bank_account=excluded.bank_account, enabled=true
-                    """).param("id", account.id()).param("login", normalize(account.login()))
+                    WHERE merchants.origin='CONFIG'
+                    """).param("id", account.id()).param("login", login)
                     .param("name", account.displayName().strip()).param("hash", account.passwordHash())
                     .param("bank", account.bankAccount()).update();
+            if (provisioned != 1) {
+                throw new IllegalStateException("El comercio configurado coincide con una cuenta registrada");
+            }
         }
     }
 
@@ -95,7 +110,7 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String login) throws UsernameNotFoundException {
-        return jdbc.sql("SELECT id, password_hash FROM merchants WHERE login=:login AND enabled")
+        return jdbc.sql("SELECT id, password_hash FROM merchants WHERE login=:login AND enabled AND origin='CONFIG'")
                 .param("login", normalize(login))
                 .query((row, index) -> User.withUsername(row.getString("id"))
                         .password(row.getString("password_hash")).roles("MERCHANT").build())
@@ -103,8 +118,19 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
     }
 
     public Actor actor(String principal) {
-        return jdbc.sql("SELECT id, display_name, bank_account FROM merchants WHERE id=:id AND enabled")
-                .param("id", UUID.fromString(principal))
+        return findActor(UUID.fromString(principal), false);
+    }
+
+    public Actor lockActor(UUID id) {
+        Actor actor = findActor(id, true);
+        return new Actor(id, receivers.receiptLabel(id, actor.bankAccount(), actor.name()), actor.bankAccount());
+    }
+
+    private Actor findActor(UUID id, boolean lock) {
+        // Reservation and promotion exclude each other without blocking the foreign-key checks of payment history.
+        return jdbc.sql(lock ? "SELECT id, display_name, bank_account FROM merchants WHERE id=:id AND enabled FOR NO KEY UPDATE"
+                : "SELECT id, display_name, bank_account FROM merchants WHERE id=:id AND enabled")
+                .param("id", id)
                 .query((row, index) -> new Actor(row.getObject("id", UUID.class),
                         row.getString("display_name"), row.getString("bank_account")))
                 .optional().orElseThrow(ApiProblem::missing);

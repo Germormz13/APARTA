@@ -12,6 +12,8 @@ Inicia Docker Desktop con contenedores Linux. En la terminal de Visual Studio Co
 
 Abre [APARTA local](http://127.0.0.1:8080). Los usuarios sintéticos son mariana y alex. El script crea las contraseñas en el archivo .env local si aún no existe. El cliente verá la opción **Simular pago**. Compose conserva los pedidos en un volumen al detener la aplicación con `docker compose down`.
 
+Para habilitar el registro con passkeys y el buzón de captura, consulta el [manual del piloto de registro seguro rc2](docs/07_Registro_Seguro_rc2.md).
+
 ## Compilar y verificar
 
 Usa Java 21, Node.js 24 con npm y PostgreSQL 17. Configura APARTA_TEST_DB_URL, APARTA_TEST_DB_USER y APARTA_TEST_DB_PASSWORD para una base de integración desechable antes de ejecutar Maven verify. El Manual de despliegue también describe el inicio con Java y PostgreSQL nativos.

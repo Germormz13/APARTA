@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 import mx.aparta.audit.AuditLog;
+import mx.aparta.identity.Merchants;
 import mx.aparta.identity.Merchants.Actor;
 import mx.aparta.orders.OrderStatus;
 import mx.aparta.orders.Orders;
@@ -30,11 +31,12 @@ class PaymentTransactions {
     private final Clock clock;
     private final RequestGuard limits;
     private final AuditLog audit;
+    private final Merchants merchants;
 
     record Reservation(Attempt attempt, boolean send) {}
 
     PaymentTransactions(Orders orders, PaymentStore store, PayLinks links, AppConfig config, Clock clock,
-                        RequestGuard limits, AuditLog audit) {
+                        RequestGuard limits, AuditLog audit, Merchants merchants) {
         this.orders = orders;
         this.store = store;
         this.links = links;
@@ -42,10 +44,12 @@ class PaymentTransactions {
         this.clock = clock;
         this.limits = limits;
         this.audit = audit;
+        this.merchants = merchants;
     }
 
     @Transactional
-    public Reservation reserve(Actor actor, UUID orderId, PaymentType type, Long requested, UUID key) {
+    public Reservation reserve(Actor requester, UUID orderId, PaymentType type, Long requested, UUID key) {
+        Actor actor = merchants.lockActor(requester.id());
         Order order = orders.lockOwned(actor.id(), orderId);
         Attempt previous = store.byKey(orderId, key).orElse(null);
         if (previous != null) {
@@ -54,8 +58,11 @@ class PaymentTransactions {
             }
             return new Reservation(previous, false);
         }
-        if ("disabled".equals(config.mode()) || actor.bankAccount() == null) {
+        if ("disabled".equals(config.mode())) {
             throw ApiProblem.unavailable();
+        }
+        if (actor.bankAccount() == null) {
+            throw ApiProblem.conflict("Vincula un receptor vigente en Mi cuenta para generar cobros.");
         }
         if (store.unresolved(orderId, false)) {
             throw ApiProblem.conflict("Hay una discrepancia pendiente de revisión.");

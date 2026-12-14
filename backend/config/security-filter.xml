@@ -9,7 +9,13 @@
                 <And>
                     <Class name="mx.aparta.provider.PeyWebhook"/>
                     <Bug pattern="SERVLET_HEADER"/>
-                    <!-- The untrusted headers are validated with the signature and timestamp before use. -->
+                    <!-- The untrusted headers are verified with the payment signature and timestamp. -->
+                </And>
+                <And>
+                    <Class name="mx.aparta.identity.AccountCrypto"/>
+                    <Method name="~(username|label|hashPassword|normalizePassword)"/>
+                    <Bug pattern="IMPROPER_UNICODE"/>
+                    <!-- Usernames are validated as ASCII after normalization. Labels reject controls. Password hashing and verification use the same NFC. -->
                 </And>
                 <And>
                     <Class name="mx.aparta.shared.RequestGuard"/>
@@ -20,6 +26,8 @@
                 <And>
                     <Or>
                         <Class name="mx.aparta.identity.SecurityConfig"/>
+                        <Class name="mx.aparta.identity.AccountLoginApi"/>
+                        <Class name="mx.aparta.identity.AccountNotices"/>
                         <Class name="mx.aparta.payments.PaymentTransactions"/>
                         <Class name="mx.aparta.shared.ApiErrors"/>
                     </Or>
