@@ -224,7 +224,7 @@ function Bank({ profile, config, updated }: { profile: Profile; config: Config; 
     })
   }
   return <section className="account-card">
-    <h2>{active ? 'Cuenta receptora' : 'Paso 3 de 3 · Cuenta receptora'}</h2>
+    <h2>Cuenta receptora</h2>
     {action.error}
     {active ? <BankStatus value={active} /> : <>
       <p role="status">Los nuevos cobros estarán disponibles cuando haya un receptor vigente.</p>

@@ -12,7 +12,12 @@ Inicia Docker Desktop con contenedores Linux. En la terminal de Visual Studio Co
 
 Abre [APARTA local](http://127.0.0.1:8080). Los usuarios sintéticos son mariana y alex. El script crea las contraseñas en el archivo .env local si aún no existe. El cliente verá la opción **Simular pago**. Compose conserva los pedidos en un volumen al detener la aplicación con `docker compose down`.
 
-Para habilitar el registro con passkeys y el buzón de captura, consulta el [manual del piloto de registro seguro rc2](docs/07_Registro_Seguro_rc2.md).
+Para mostrar **Crear cuenta** en la portada local, ejecuta una vez estos comandos con Docker Desktop abierto. Los siguientes arranques conservan la configuración del registro. [Manual del piloto de registro seguro](docs/07_Registro_Seguro_rc2.md).
+
+~~~powershell
+.\infra\Activar-registro-local.ps1
+.\infra\Iniciar-local.ps1
+~~~
 
 ## Compilar y verificar
 

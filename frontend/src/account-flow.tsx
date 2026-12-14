@@ -149,12 +149,17 @@ export function CodeForm({ purpose, target, label, verified }: {
   </section>
 }
 
-export function RecoveryCodes({ codes, next, label }: { codes: string[]; next: string; label: string }) {
+export function RecoveryCodes({ codes, next, label, children }: {
+  codes: string[]; next: string; label: string; children?: ReactNode
+}) {
   return <section className="account-card">
     <StepTitle>Códigos de recuperación</StepTitle>
     <p>Guárdalos en un lugar seguro. Cada código se usa una vez y esta pantalla los muestra únicamente al emitirlos.</p>
     <ul className="recovery-codes">{codes.map(code => <li key={code}><code>{code}</code></li>)}</ul>
-    <Link className="button primary" to={next}>{label}</Link>
+    <div className="button-row">
+      <Link className="button primary" to={next}>{label}</Link>
+      {children}
+    </div>
   </section>
 }
 
@@ -223,7 +228,7 @@ export function Registration() {
         <button className="button primary" disabled={action.busy}>Continuar al correo</button>
       </form>}
       {stage === 'mail' && <div className="account-card">
-        <StepTitle>Verifica tu correo</StepTitle>
+        <StepTitle>Paso 2 de 3 · Verifica tu correo</StepTitle>
         <p role="status">Si procede, recibirás un código. Consulta el buzón de pruebas.</p>
         <CodeForm purpose="SIGNUP" target={flow} label="Código de correo" verified={() => setStep('password')} />
         <button className="button outline" disabled={action.busy} onClick={cancel}>Corregir correo</button>
@@ -236,13 +241,15 @@ export function Registration() {
           setStep('codes')
         })
       }}>
-        <StepTitle>Paso 2 de 3 · Protege tu acceso</StepTitle>
+        <StepTitle>Paso 3 de 3 · Protege tu acceso</StepTitle>
         <p>Confirma con el PIN, la biometría o la llave de seguridad de tu dispositivo.</p>
         <PassInput fresh />
         <button className="button primary" disabled={action.busy}>Crear passkey</button>
         <button className="button outline" type="button" disabled={action.busy} onClick={cancel}>Cancelar alta</button>
       </form>}
-      {stage === 'codes' && <RecoveryCodes codes={codes} next="/cuenta" label="Paso 3 de 3 · Cuenta receptora" />}
+      {stage === 'codes' && <RecoveryCodes codes={codes} next="/" label="Ir al panel">
+        {config.bankOnboarding && <Link className="button outline" to="/cuenta">Configurar cuenta receptora</Link>}
+      </RecoveryCodes>}
     </>}
   </AccountPage>
 }

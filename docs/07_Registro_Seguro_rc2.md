@@ -4,24 +4,24 @@ La implementación aplica la SPEC/SDD rc2 a la rama local _codex/registro-cuenta
 
 ## Manual del piloto local
 
-Usa el entorno de pruebas de APARTA y guarda las llaves de ese entorno por separado. Para una base existente con cuentas **SELF**, recupera los dos valores del gestor de secretos. Genera valores nuevos solo al preparar un entorno nuevo.
+Desde la raíz del proyecto, prepara una vez el registro y usa el arranque habitual. El puerto de entrada es 8080.
 
 ~~~powershell
-function New-PilotSecret([int] $bytes) {
-    $buffer = New-Object byte[] $bytes
-    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try {
-        $generator.GetBytes($buffer)
-        [Convert]::ToBase64String($buffer)
-    } finally {
-        $generator.Dispose()
-    }
-}
-$env:APARTA_ACCOUNT_SECRET = New-PilotSecret 32
-$env:APARTA_MAIL_OPERATOR_PASSWORD = New-PilotSecret 24
+.\infra\Activar-registro-local.ps1
+.\infra\Iniciar-local.ps1
 ~~~
 
-El proceso de arranque conserva el puerto 8080. Con las llaves ya cargadas en las variables de proceso de PowerShell, activa las funciones del piloto y ejecuta el script existente.
+El script prepara el buzón y conserva la llave de las cuentas. Los archivos locales _compose.override.yaml_, _.env.registro.cuentas_ y _.env.registro.buzon_ quedan excluidos del repositorio. Si se restaura una instalación que ya tiene cuentas **SELF**, carga primero la llave original en _APARTA_ACCOUNT_SECRET_.
+
+1. Abre el [acceso de APARTA](http://127.0.0.1:8080) y elige **Crear cuenta** debajo de **Iniciar sesión**. El enlace abre [localhost](http://localhost:8080/registro), el origen de la passkey. Usa un usuario, un nombre comercial y un correo ficticios.
+2. En el [buzón de captura](http://127.0.0.1:8025), ingresa como **operador**. La contraseña está después de _operador:_ en el archivo local _.env.registro.buzon_. Consulta el mensaje de la cuenta de prueba. El código dura diez minutos y el reenvío está disponible después de 60 segundos.
+3. Registra una contraseña de 15 a 128 caracteres y confirma la passkey mediante PIN, biometría o llave de seguridad. Guarda los diez códigos de recuperación y elige **Ir al panel**. Ya podrás preparar pedidos con tu cuenta básica.
+4. Si el piloto tiene habilitada la vinculación bancaria, puedes configurar el receptor simulado desde **Mi cuenta**. La aplicación habilita la emisión de cobros cuando el receptor queda vigente.
+5. Para recuperar la contraseña usa el código enviado al correo y la passkey inscrita. Para recuperar la passkey usa la contraseña y un respaldo de un uso. Después de la recuperación, vuelve a iniciar sesión. Los cambios bancarios quedan bloqueados 48 horas.
+
+### Inicio con configuración temporal
+
+Si la instalación ya usa un archivo de Compose personalizado, suministra _APARTA_ACCOUNT_SECRET_ y _APARTA_MAIL_OPERATOR_PASSWORD_ como variables de proceso. Usa la configuración explícita y agrega los archivos propios en _COMPOSE_FILE_ según corresponda. Las banderas bancarias se activan aquí para ensayar también la vinculación y la sustitución en un entorno desechable.
 
 ~~~powershell
 $env:COMPOSE_FILE = 'compose.yaml;compose.registro.yaml'
@@ -30,12 +30,6 @@ $env:APARTA_BANK_ONBOARDING_ENABLED = 'true'
 $env:APARTA_BANK_CHANGES_ENABLED = 'true'
 .\infra\Iniciar-local.ps1
 ~~~
-
-1. Abre el [acceso de APARTA](http://127.0.0.1:8080) y elige **Crear cuenta**. Continúa desde el enlace a [localhost](http://localhost:8080/registro) para usar una passkey. Usa un usuario, un nombre comercial y un correo ficticios.
-2. En el [buzón de captura](http://127.0.0.1:8025), el operador ingresa como **operador** con la contraseña del entorno y consulta el mensaje de la cuenta de prueba. El código dura diez minutos. Usa el botón de reenvío cuando venza la espera de 60 segundos.
-3. Registra una contraseña de 15 a 128 caracteres y confirma la passkey mediante PIN, biometría o llave de seguridad. Guarda los diez respaldos que muestra la aplicación antes de salir de esa pantalla.
-4. En **Mi cuenta**, completa la cuenta receptora simulada. Se puede preparar un pedido mientras el receptor está pendiente. La aplicación permite generar cobros cuando el receptor queda vigente.
-5. Para recuperar la contraseña usa el código enviado al correo y la passkey inscrita. Para recuperar la passkey usa la contraseña y un respaldo de un uso. Después de la recuperación, vuelve a iniciar sesión. Los cambios bancarios quedan bloqueados 48 horas.
 
 Los bancos ficticios del piloto usan los códigos **000** y **999**. Prepara una CLABE sintética con el mismo código inicial y dígito de control válido. La titularidad requiere un dictamen del revisor y una aprobación de otra cuenta. Para una sustitución, el receptor anterior sigue vigente durante la espera de 24 horas. La interfaz muestra las fechas en hora de la Ciudad de México.
 

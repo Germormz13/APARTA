@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+/compose.override.yaml
 **/target/
 **/node_modules/
 **/dist/

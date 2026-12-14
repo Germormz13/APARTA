@@ -312,7 +312,7 @@ test('CP01 / CP02 · reserva concurrente, reenvío, caducidad, intentos y consum
   }
 })
 
-test('CP03 / CP11 · 320 px, teclado, accesibilidad y origen de la passkey', async ({ browser }) => {
+test('CP03 / CP11 · registro desde la portada, teclado, accesibilidad y origen de la passkey', async ({ browser }) => {
   test.setTimeout(100_000)
   const client = await createClient(browser, 320)
   const other = await createClient(browser)
@@ -321,6 +321,13 @@ test('CP03 / CP11 · 320 px, teclado, accesibilidad y origen de la passkey', asy
   const enter = (button: string) => page.getByRole('button', { name: button }).press('Enter')
   try {
     const oldOrigin = base.replace('localhost', '127.0.0.1')
+    await page.goto(oldOrigin + '/')
+    await expect(page.getByRole('button', { name: 'Iniciar sesión' })).toBeVisible()
+    const createAccount = page.getByRole('link', { name: 'Crear cuenta', exact: true })
+    await expect(createAccount).toBeVisible()
+    await expect(createAccount).toHaveAttribute('href', base + '/registro')
+    await createAccount.press('Enter')
+    await expect(page).toHaveURL(base + '/registro')
     await other.page.goto(oldOrigin + '/registro')
     await expect(other.page.getByRole('link', { name: 'Continuar en localhost' })).toHaveAttribute('href', base + '/registro')
     await expect(page.getByRole('heading', { name: 'Crear cuenta', exact: true })).toBeVisible()
@@ -366,7 +373,11 @@ test('CP03 / CP11 · 320 px, teclado, accesibilidad y origen de la passkey', asy
     await expect(page.locator('.recovery-codes li')).toHaveCount(10)
     expect(Boolean(previous && await session(api) !== previous)).toBe(true)
     expect((await other.api.get(account, { headers: { Cookie: 'APARTA_SESSION=' + previous } })).status()).toBe(401)
-    await page.getByRole('link', { name: /Cuenta receptora/ }).press('Enter')
+    const config = await (await api.get('/api/config')).json()
+    await expect(page.getByRole('link', { name: 'Configurar cuenta receptora' })).toHaveCount(config.bankOnboarding ? 1 : 0)
+    await page.getByRole('link', { name: 'Ir al panel' }).press('Enter')
+    await expect(page.getByRole('heading', { name: 'Panel de pedidos' })).toBeVisible()
+    await page.getByRole('banner').getByRole('link', { name: 'Mi cuenta', exact: true }).press('Enter')
     await expect(page.getByRole('heading', { name: 'Mi cuenta', exact: true })).toBeVisible()
     await client.cdp.send('Accessibility.enable')
     const { nodes } = await client.cdp.send('Accessibility.getFullAXTree')

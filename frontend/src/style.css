@@ -188,8 +188,9 @@ dd { margin: 0; }
 .account-card .form > .button, .account-card > .button { justify-self: start; margin-top: .3rem; }
 .account-card :where(input, select) { min-width: 0; }
 .account-card .button { white-space: normal; text-align: center; }
-.account-toolbar, .account-login-links { display: flex; flex-wrap: wrap; gap: .6rem 1rem; }
-.account-login-links { margin-top: 1.15rem; }
+.account-toolbar { display: flex; flex-wrap: wrap; gap: .6rem 1rem; }
+.account-login-links { display: grid; justify-items: start; gap: .75rem; margin-top: .85rem; }
+.account-login-links .button { justify-self: stretch; }
 .account-consent, .account-proof { display: grid; gap: .65rem; padding: .85rem 0; border-top: 1px solid var(--line); }
 .account-actions > summary, .account-consent summary { cursor: pointer; font-weight: 650; }
 .account-actions[open] > summary { margin-bottom: .65rem; }

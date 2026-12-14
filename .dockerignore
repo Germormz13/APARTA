@@ -2,6 +2,7 @@
 .github
 .env
 .env.*
+compose.override.yaml
 .local
 docs
 **/node_modules

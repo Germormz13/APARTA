@@ -1,5 +1,5 @@
 import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, Banknote, ChevronRight, ClipboardList, Eye, EyeOff,
-  History, LayoutDashboard, LogOut, Plus, ShieldCheck } from 'lucide-react'
+  History, LayoutDashboard, LogOut, Plus, ShieldCheck, UserPlus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { ApiError, read, write, type Config, type Dashboard, type OrderStatus, type Session } from './api'
@@ -147,9 +147,11 @@ function Login({ signedIn, config }: { signedIn: () => void; config?: Config }) 
             {busy ? 'Iniciando sesión…' : 'Iniciar sesión'}<ArrowRight size={18} aria-hidden="true" />
           </button>
         </form>}
-        {config?.secureAccounts && <div className="account-login-links">
-          {config.registration && <Link className="button outline" to="/registro">Crear cuenta</Link>}
-          <Link to="/recuperar">Recuperar acceso</Link>
+        {(config?.registration || config?.secureAccounts) && <div className="account-login-links">
+          {config.registration && <a className="button outline" href={config.accountOrigin ? config.accountOrigin + '/registro' : '/registro'}>
+            <UserPlus size={18} aria-hidden="true" />Crear cuenta
+          </a>}
+          {config.secureAccounts && <Link to="/recuperar">Recuperar acceso</Link>}
         </div>}
       </div>
     </main>
