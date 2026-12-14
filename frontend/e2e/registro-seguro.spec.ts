@@ -75,7 +75,14 @@ async function post(api: APIRequestContext, path: string, data?: unknown, additi
 
 async function checked<T = void>(api: APIRequestContext, path: string, data?: unknown, status = 200,
                                  additional: Record<string, string> = {}): Promise<T> {
-  const response = await post(api, path, data, additional)
+  const send = () => post(api, path, data, additional)
+  let response = await send()
+  if (status !== 429 && response.status() === 429 && path.startsWith('/api/mfa/')) {
+    // Browser scenarios share one address. Let the server's one-minute MFA quota reset.
+    await response.dispose()
+    await delay(60_250)
+    response = await send()
+  }
   const body = await response.text()
   const title = response.status() >= 400 && response.status() !== status
     ? (JSON.parse(body || '{}') as { message?: string }).message : undefined
@@ -477,7 +484,7 @@ test('CP04 / CP06 / CP07 / CP09 · doble control, espera, receptor fijado y priv
     await owner.page.goto('/cuenta')
     await expect(owner.page.getByRole('heading', { name: 'Cuenta receptora' })).toBeVisible()
     const container = process.env.APARTA_E2E_DOCKER_CONTAINER ?? ''
-    const logs = /^aparta-rc2-[a-f0-9]{8}-app-1$/.test(container)
+    const logs = /^aparta-rc2-[a-f0-9]{8}-(?:app-1|regresion)$/.test(container)
       ? execFileSync('docker', ['logs', container], { encoding: 'utf8', windowsHide: true })
       : process.env.APARTA_E2E_LOG ? readFileSync(process.env.APARTA_E2E_LOG, 'utf8') : ''
     const fragments = [JSON.stringify(await profile(owner.api)), await owner.page.content(), logs,
@@ -495,7 +502,7 @@ test('CP04 / CP06 / CP07 / CP09 · doble control, espera, receptor fijado y priv
     const incident = await checked<{ id: string }>(support.api, '/api/support/receivers/' + next.id + '/pause-requests', undefined, 202)
     const pause = '/api/reviews/incidents/' + incident.id + '/decision'
     await checked(support.api, pause, { action: 'PAUSE' }, 403)
-    await prove(approver, 'DECIDE_INCIDENT', { target: incident.id, password, decision: { action: 'PAUSE' } })
+    await prove(approver, 'DECIDE_INCIDENT', { target: incident.id, password, decision: { version: 0, action: 'PAUSE' } })
     await checked(approver.api, pause, { action: 'PAUSE' }, 204)
     expect((await owner.api.get(account)).status()).toBe(401)
     await login(owner, owner.username)
@@ -513,7 +520,7 @@ test('CP04 / CP06 / CP07 / CP09 · doble control, espera, receptor fijado y priv
 })
 
 test('CP08 · recuperar contraseña y recuperar factor de un uso, con revocación y espera', async ({ browser }) => {
-  test.setTimeout(100_000)
+  test.setTimeout(160_000)
   const owner = await signup(browser, 'recupera')
   const other = await createClient(browser)
   try {

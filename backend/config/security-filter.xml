@@ -13,9 +13,9 @@
                 </And>
                 <And>
                     <Class name="mx.aparta.identity.AccountCrypto"/>
-                    <Method name="~(username|label|hashPassword|normalizePassword)"/>
+                    <Method name="~(username|email|label|hashPassword|normalizePassword)"/>
                     <Bug pattern="IMPROPER_UNICODE"/>
-                    <!-- Usernames are validated as ASCII after normalization. Labels reject controls. Password hashing and verification use the same NFC. -->
+                    <!-- Usernames and emails allow only ASCII before case mapping. Labels reject controls. Password hashing and verification use the same NFC. -->
                 </And>
                 <And>
                     <Class name="mx.aparta.shared.RequestGuard"/>

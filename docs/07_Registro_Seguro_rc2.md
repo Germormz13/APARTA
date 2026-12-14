@@ -60,16 +60,28 @@ La dependencia de correo usa el _starter_ de Spring Boot con la versión adminis
 
 Ejecuta la instalación, lint, pruebas y build de npm, y Maven _verify spotbugs:check_ con Java 21, Node.js 24 y una base desechable separada. Para la regresión de registro, Playwright requiere Chromium, el origen exacto de la passkey, un buzón de captura y conexión a la base desechable. La automatización define esas variables, las credenciales sintéticas y los análisis de seguridad. [README](../README.md) · [GitHub Actions](../.github/workflows/verificacion.yml).
 
+Para repetir CP14 utiliza una instancia Docker y una base desechable dedicadas. Esto evita que las altas de otras pruebas consuman la cuota de verificación de correo. Ejecuta el siguiente comando en PowerShell con las variables sintéticas de Playwright ya cargadas.
+
+~~~powershell
+$env:APARTA_E2E_RUN_LOAD = 'true'
+npm --prefix frontend run test:e2e -- registro-seguro.spec.ts --grep CP14
+~~~
+
+### Evidencia local de aceptación
+
+El ensayo usó Windows, Docker Desktop con ocho CPU y 7.68 GiB de RAM asignados, Java 21, Node.js 24 y PostgreSQL 17. Los contenedores de APARTA escucharon en 8080, con puertos de host separados del servicio habitual.
+
 | Casos | Comprobaciones |
 | --- | --- |
 | CP01–CP03 | Reserva concurrente, expiración y uso único del código, MFA desde el origen autorizado y acceso por comercio. |
 | CP04–CP07 | Dictamen, independencia de aprobación, cambio de contacto, cancelación y referencia fijada al reservar. |
 | CP08–CP09 | Recuperación, bloqueo, revocación, datos enmascarados, trazabilidad y reversión transaccional. |
 | CP10 | Regresión de pedido, intentos, firma, acreditación única, expiración, fallo y eventos tardíos. |
-| CP11 | Registro a 320 px y en escritorio, navegación con teclado, contraste y árbol de accesibilidad de Chromium. |
-| CP12–CP13 | Migración desde V1 con datos y reinicios con banderas, verificación de la copia restaurada. |
-| CP14 | Perfil en Docker durante 301.2 s con diez sesiones SELF, 1,466 respuestas y p95 de 96.7 ms. |
-| CP15 | Pruebas del frontend y backend, análisis estático, SBOM, dependencias, secretos y controles de seguridad aplicados. |
+| CP11 | Registro a 320 px y en escritorio, navegación con teclado, contraste y árbol de accesibilidad de Chromium. Pendiente la prueba con lector de pantalla nativo. |
+| CP12 | Migración V1 a V2 y dos recreaciones en Docker con las banderas desactivadas y activadas. Se conservaron los UUID, receptores y saldos y se comprobó el acceso CONFIG y SELF. |
+| CP13 | Restauración de un respaldo cifrado en otra base. Coincidieron UUID, receptores, pedidos, importes y eventos. El binario compatible arrancó con las banderas desactivadas. |
+| CP14 | Perfil en Docker durante 300.6 s con diez sesiones SELF, 1,445 respuestas y p95 de 185.4 ms. Límite de 500 ms. |
+| CP15 | Instalación, lint y compilación de npm, dos pruebas de frontend, 14 en Maven y ocho recorridos de Playwright. SpotBugs, npm audit, OSV sobre el SBOM de 86 componentes, Gitleaks y actionlint terminaron sin hallazgos. |
 
 El alcance revisado de ASVS 5.0 incluye autenticación y recuperación (V6), sesión (V7), autorización (V8), criptografía (V11), manejo de secretos y configuración (V13) y auditoría (V16). Complementa la trazabilidad de requisitos, riesgos, pruebas y operación indicada en la SPEC. [OWASP ASVS 5.0](https://asvs.owasp.org/).
 
