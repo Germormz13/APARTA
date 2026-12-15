@@ -7,7 +7,8 @@
                 <!-- This rule inventories controller endpoints. Access is checked in SecurityConfig and PaymentFlowIT. -->
                 <Bug pattern="SPRING_ENDPOINT"/>
                 <And>
-                    <Class name="mx.aparta.provider.PeyWebhook"/>
+                    <Class name="mx.aparta.provider.PeyNotificationVerifier"/>
+                    <Method name="receive"/>
                     <Bug pattern="SERVLET_HEADER"/>
                     <!-- The untrusted headers are verified with the payment signature and timestamp. -->
                 </And>

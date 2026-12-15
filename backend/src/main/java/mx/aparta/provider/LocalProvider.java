@@ -20,7 +20,7 @@ public class LocalProvider implements PaymentProvider {
 
     @Override
     public Created create(Create request) {
-        return new Created("test-" + request.attempt(), null, request.recipient(), clock.instant().plusSeconds(config.paySeconds()));
+        return new Qr("test-" + request.attempt(), null, request.recipient(), clock.instant().plusSeconds(config.paySeconds()));
     }
 
     @Override

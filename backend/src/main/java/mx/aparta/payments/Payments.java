@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.UUID;
 import mx.aparta.identity.Merchants.Actor;
 import mx.aparta.orders.Orders;
-import mx.aparta.orders.Orders.Order;
 import mx.aparta.payments.PaymentProvider.Notice;
 import mx.aparta.payments.PaymentStore.Attempt;
 import mx.aparta.shared.ApiProblem;
@@ -33,7 +32,7 @@ public class Payments {
     public record View(UUID id, PaymentType type, long amountCents, PaymentStatus status, String shareUrl,
                        Instant createdAt, Instant expiresAt, boolean reviewRequired, Receipt receipt) {}
     public record PublicView(PaymentType type, String description, String recipient, long amountCents,
-                             PaymentStatus status, Instant expiresAt, String qr, boolean simulated, Receipt receipt) {}
+                             PaymentStatus status, Instant expiresAt, String qr, String checkoutUrl, UUID reference, boolean simulated, Receipt receipt) {}
 
     public Payments(PaymentStore store, PaymentTransactions transactions, ObjectProvider<PaymentProvider> gateway,
                     Orders orders, PayLinks links, Clock clock, AppConfig config, RequestGuard limits) {
@@ -56,7 +55,7 @@ public class Payments {
         PaymentProvider.Created created;
         try {
             created = provider().create(new PaymentProvider.Create(
-                    attempt.id(), attempt.amount(), attempt.account(), attempt.recipient()));
+                    attempt.id(), attempt.amount(), attempt.account(), attempt.recipient(), links.url(attempt.id())));
         } catch (PaymentProvider.Rejected failure) {
             transactions.finish(attempt, null, PaymentStatus.FALLIDO);
             throw ApiProblem.unavailable();
@@ -65,7 +64,17 @@ public class Payments {
             throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE,
                     "El resultado del cobro es incierto. Consulta su estado antes de volver a solicitarlo.");
         }
-        return view(transactions.finish(attempt, created, PaymentStatus.INCIERTO));
+        Attempt saved = transactions.finish(attempt, created, PaymentStatus.INCIERTO);
+        if (saved.status() == PaymentStatus.INCIERTO && saved.checkoutUrl() != null) {
+            try {
+                verify(saved, saved.reference(), null);
+            } catch (PaymentProvider.Uncertain unavailable) {
+                // The reference is durable. The reconciliation worker retries the read.
+                return view(saved);
+            }
+            return view(store.get(saved.id()));
+        }
+        return view(saved);
     }
 
     public View reconcile(Actor actor, UUID orderId, UUID attemptId) {
@@ -80,16 +89,35 @@ public class Payments {
         if (attempt.reference() == null) {
             return view(transactions.expireOrRecover(attempt, false, actor.id()));
         }
-        PaymentProvider.Status result;
         try {
-            result = provider().query(new PaymentProvider.Query(attempt.reference(), attempt.account()));
-        } catch (PaymentProvider.Uncertain | PaymentProvider.Rejected failure) {
+            verify(attempt, attempt.reference(), null);
+        } catch (PaymentProvider.Uncertain failure) {
             throw ApiProblem.unavailable();
         }
-        for (Notice notice : result.notices()) {
-            transactions.confirm(config.mode(), notice);
+        return view(store.get(attempt.id()));
+    }
+
+    void verify(Attempt attempt, String reference, String expectedTransaction) {
+        if (attempt.reference() != null && !attempt.reference().equals(reference)) {
+            transactions.review(attempt, "REFERENCIA_DISTINTA");
+            return;
         }
-        return view(transactions.expireOrRecover(attempt, result.clear(), actor.id()));
+        try {
+            PaymentProvider.Status result = provider().query(queryFor(attempt, reference));
+            if (expectedTransaction != null) {
+                if (result.notices().isEmpty()) throw new PaymentProvider.Uncertain();
+                if (result.notices().stream().noneMatch(notice -> expectedTransaction.equals(notice.transaction()))) {
+                    throw new PaymentProvider.Discrepancy();
+                }
+            }
+            transactions.applyVerified(attempt, reference, result);
+        } catch (PaymentProvider.Discrepancy | PaymentProvider.Rejected discrepancy) {
+            transactions.review(attempt, "EVIDENCIA_INCOMPLETA");
+        }
+    }
+
+    PaymentProvider.Query queryFor(Attempt attempt, String reference) {
+        return new PaymentProvider.Query(attempt.id(), reference, attempt.account(), attempt.amount(), links.url(attempt.id()), attempt.keyId());
     }
 
     public void cancel(UUID actor, UUID order) {
@@ -107,10 +135,10 @@ public class Payments {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PublicView publicView(String token) {
         Attempt attempt = accessible(token);
-        Order order = orders.get(attempt.orderId());
-        return new PublicView(attempt.type(), order.description(), attempt.recipient(), attempt.amount(),
+        boolean local = "local".equals(attempt.provider());
+        return new PublicView(attempt.type(), local ? orders.get(attempt.orderId()).description() : null, local ? attempt.recipient() : null, attempt.amount(),
                 attempt.status(), attempt.payUntil(), attempt.status() == PaymentStatus.PENDIENTE ? attempt.qr() : null,
-                "local".equals(attempt.provider()), receipt(attempt, false));
+                attempt.status() == PaymentStatus.PENDIENTE ? attempt.checkoutUrl() : null, attempt.id(), local, receipt(attempt, false));
     }
 
     public void simulate(String token) {
@@ -127,13 +155,6 @@ public class Payments {
         String reference = "test-txn-" + attempt.id();
         transactions.confirm("local", new Notice("local", reference, attempt.reference(), reference,
                 attempt.account(), attempt.amount(), clock.instant(), null));
-    }
-
-    public void acceptPey(Notice notice) {
-        if (!"pey".equals(config.mode())) {
-            throw ApiProblem.missing();
-        }
-        transactions.confirm("pey", notice);
     }
 
     private Attempt accessible(String token) {

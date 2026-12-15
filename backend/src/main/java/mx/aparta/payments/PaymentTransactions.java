@@ -2,6 +2,7 @@ package mx.aparta.payments;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import mx.aparta.audit.AuditLog;
 import mx.aparta.identity.Merchants;
@@ -58,7 +59,7 @@ class PaymentTransactions {
         issuance.requireEligible(actor);
         Attempt previous = store.byKey(orderId, key).orElse(null);
         if (previous != null) {
-            if (previous.type() != type || (requested != null && requested != previous.amount())) {
+            if (previous.type() != type || !Objects.equals(requested, previous.requested())) {
                 throw ApiProblem.conflict("La clave de solicitud ya corresponde a otro cobro.");
             }
             return new Reservation(previous, false);
@@ -88,7 +89,7 @@ class PaymentTransactions {
         }
         UUID id = UUID.randomUUID();
         Attempt attempt = store.create(id, orderId, key, type, amount, config.mode(), actor.bankAccount(),
-                actor.name(), links.hash(id), clock.instant());
+                actor.name(), links.hash(id), clock.instant(), requested, config.peyApiKeyId());
         audit.record(actor.id(), orderId, id, "COBRO_SOLICITADO", null, attempt.status().name(), null);
         return new Reservation(attempt, true);
     }
@@ -96,19 +97,26 @@ class PaymentTransactions {
     @Transactional
     public Attempt finish(Attempt original, Created created, PaymentStatus fallback) {
         Order order = orders.lock(original.orderId());
-        Attempt current = store.get(original.id());
+        Attempt current = store.lock(original.id());
         if (current.status() != PaymentStatus.CREANDO && current.status() != PaymentStatus.INCIERTO) {
+            return current;
+        }
+        if (created != null) {
+            store.lockReference(created.reference());
+        }
+        if (created == null && current.reference() != null) {
             return current;
         }
         if (created == null) {
             change(current, fallback, false, order.merchantId(), fallback == PaymentStatus.INCIERTO
                     ? "RESPUESTA_INCIERTA" : "RECHAZO_PROVEEDOR");
-        } else if (store.byReference(current.provider(), created.reference()).isPresent()) {
+        } else if ((current.reference() != null && !current.reference().equals(created.reference()))
+                || store.byReference(current.provider(), created.reference()).filter(other -> !other.id().equals(current.id())).isPresent()) {
             change(current, PaymentStatus.REVISION, true, order.merchantId(), "REFERENCIA_REPETIDA");
         } else {
             store.created(current.id(), created);
             audit.record(order.merchantId(), order.id(), current.id(), "ESTADO_COBRO", current.status().name(),
-                    PaymentStatus.PENDIENTE.name(), null);
+                    created.checkoutUrl() == null ? PaymentStatus.PENDIENTE.name() : PaymentStatus.INCIERTO.name(), null);
         }
         return store.get(current.id());
     }
@@ -116,11 +124,11 @@ class PaymentTransactions {
     @Transactional
     public Attempt expireOrRecover(Attempt original, boolean clear, UUID actor) {
         orders.lock(original.orderId());
-        Attempt attempt = store.get(original.id());
+        Attempt attempt = store.lock(original.id());
         Instant now = clock.instant();
         if (attempt.status() == PaymentStatus.CREANDO && now.isAfter(attempt.created().plusSeconds(50))) {
             change(attempt, PaymentStatus.INCIERTO, false, actor, "CREACION_INTERRUMPIDA");
-        } else if (clear && attempt.status() == PaymentStatus.PENDIENTE && attempt.payUntil() != null
+        } else if (clear && !"pey".equals(attempt.provider()) && attempt.status() == PaymentStatus.PENDIENTE && attempt.payUntil() != null
                 && !now.isBefore(attempt.payUntil().plusSeconds(attempt.provider().equals("pey") ? 120 : 0))) {
             change(attempt, PaymentStatus.EXPIRADO, false, actor, "VIGENCIA_TERMINADA");
         }
@@ -140,6 +148,42 @@ class PaymentTransactions {
     }
 
     @Transactional
+    public void review(Attempt original, String reason) {
+        Order order = orders.lock(original.orderId());
+        Attempt attempt = store.lock(original.id());
+        if (!attempt.review()) {
+            change(attempt, attempt.status() == PaymentStatus.CONFIRMADO ? PaymentStatus.CONFIRMADO : PaymentStatus.REVISION,
+                    true, order.merchantId(), reason);
+        }
+    }
+
+    @Transactional
+    public void applyVerified(Attempt original, String reference, PaymentProvider.Status result) {
+        orders.lock(original.orderId());
+        Attempt attempt = store.lock(original.id());
+        if (attempt.reference() == null && (attempt.status() == PaymentStatus.INCIERTO || attempt.status() == PaymentStatus.CREANDO)) {
+            store.lockReference(reference);
+            if (store.byReference(attempt.provider(), reference).isPresent()) {
+                review(attempt, "REFERENCIA_REPETIDA");
+                return;
+            }
+            store.bindRecovered(attempt, reference, config.paySeconds());
+            audit.record(null, attempt.orderId(), attempt.id(), "REFERENCIA_RECUPERADA", attempt.status().name(),
+                    PaymentStatus.INCIERTO.name(), null);
+        } else if (!reference.equals(attempt.reference())) {
+            review(attempt, "REFERENCIA_DISTINTA");
+            return;
+        }
+        if (attempt.status() == PaymentStatus.INCIERTO && attempt.checkoutUrl() != null && !attempt.review()) {
+            change(attempt, PaymentStatus.PENDIENTE, false, null, "ENLACE_VERIFICADO");
+        }
+        for (Notice notice : result.notices()) {
+            confirm(attempt.provider(), notice);
+        }
+        expireOrRecover(attempt, result.clear(), null);
+    }
+
+    @Transactional
     public void confirm(String provider, Notice notice) {
         Attempt match = store.byReference(provider, notice.providerRef()).orElse(null);
         if (match == null) {
@@ -153,7 +197,7 @@ class PaymentTransactions {
         if (!store.lockEvent(notice)) {
             return;
         }
-        Attempt attempt = store.get(match.id());
+        Attempt attempt = store.lock(match.id());
         String outcome = check(attempt, order, notice);
         if (outcome.equals("ACREDITADO") && !store.credit(attempt, notice)) {
             outcome = "TRANSACCION_REUTILIZADA";

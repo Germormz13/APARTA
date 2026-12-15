@@ -22,6 +22,10 @@ server:
     include-stacktrace: never
     include-binding-errors: never
 spring:
+  task:
+    scheduling:
+      pool:
+        size: 2
   application:
     name: APARTA
   datasource:
