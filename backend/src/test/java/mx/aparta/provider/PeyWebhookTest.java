@@ -1,5 +1,6 @@
 package mx.aparta.provider;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
@@ -27,13 +28,36 @@ class PeyWebhookTest {
     private static final String KEY_ID = "01M3QMMR6X9CBVDY1SF3G8QWNW";
     private static final String RECEIVER = "01JBAVWE4NS5TGXHWGMX3KH23Q";
     private final Clock clock = Clock.fixed(Instant.parse("2026-10-23T15:00:00Z"), ZoneOffset.UTC);
-    private final byte[] key = new SecureRandom().generateSeed(32);
+    private final byte[] key = new SecureRandom().generateSeed(24);
     private final LinkInbox inbox = mock(LinkInbox.class);
     private final UUID attempt = UUID.randomUUID();
-    private final PeyNotificationVerifier webhook = new PeyNotificationVerifier(new AppConfig("local", "http://127.0.0.1:8080",
-            Base64.getEncoder().encodeToString(key), false, "", "", "[]", "", "", "https://api.pey.mx",
-            "", KEY_ID, "whsec_" + Base64.getEncoder().encodeToString(key), 0, 0, 600),
+    private final PeyNotificationVerifier webhook = new PeyNotificationVerifier(config(secret(key)),
             clock, inbox, new ObjectMapper());
+
+    private static AppConfig config(String webhookSecret) {
+        String origin = "https://aparta.example";
+        String session = Base64.getEncoder().encodeToString(new SecureRandom().generateSeed(32));
+        return new AppConfig("pey", origin, session, true, "", "", "[]", origin + "/privacidad",
+                origin + "/terminos", "https://api.pey.mx", UUID.randomUUID().toString(), KEY_ID,
+                webhookSecret, 1, 10000, 600);
+    }
+
+    private static String secret(byte[] bytes) {
+        return "whsec_" + Base64.getEncoder().encodeToString(bytes);
+    }
+
+    @Test
+    void enforcesStandardWebhooksKeyFormatAndDecodedLength() {
+        for (int length : new int[] {24, 32, 64}) {
+            byte[] bytes = new SecureRandom().generateSeed(length);
+            assertThat(config(secret(bytes)).webhookSigningKey()).containsExactly(bytes);
+        }
+        for (String invalid : new String[] {secret(new byte[23]), secret(new byte[65]), "whsec_!",
+                Base64.getEncoder().encodeToString(key)}) {
+            assertThatThrownBy(() -> config(invalid)).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("WEBHOOK_SECRET").hasMessageNotContaining(invalid);
+        }
+    }
 
     @Test
     void acceptsExactAmountReceiverAndEventTimestamp() throws Exception {
@@ -46,9 +70,13 @@ class PeyWebhookTest {
         MockHttpServletRequest unsigned = request(KEY_ID, clock.instant().getEpochSecond(), false);
         MockHttpServletRequest stale = request(KEY_ID, clock.instant().minusSeconds(301).getEpochSecond(), true);
         MockHttpServletRequest otherKey = request("otra-clave", clock.instant().getEpochSecond(), true);
+        MockHttpServletRequest altered = request(KEY_ID, clock.instant().getEpochSecond(), true);
+        String modifiedBody = new String(altered.getContentAsByteArray(), StandardCharsets.UTF_8) + " ";
+        altered.setContent(modifiedBody.getBytes(StandardCharsets.UTF_8));
         assertThatThrownBy(() -> webhook.receive(unsigned)).isInstanceOf(ApiProblem.class);
         assertThatThrownBy(() -> webhook.receive(stale)).isInstanceOf(ApiProblem.class);
         assertThatThrownBy(() -> webhook.receive(otherKey)).isInstanceOf(ApiProblem.class);
+        assertThatThrownBy(() -> webhook.receive(altered)).isInstanceOf(ApiProblem.class);
         verifyNoInteractions(inbox);
     }
 

@@ -15,7 +15,7 @@ const db = process.env.APARTA_CLOUD_E2E_DB
 const enabled = process.env.APARTA_CLOUD_E2E === 'true'
 const linkId = '00000000000000000000000003'
 const transactionId = '00000000000000000000000004'
-const webhookKey = randomBytes(32)
+const webhookKey = randomBytes(24)
 const configPassword = randomUUID()
 const sessionKey = randomBytes(32).toString('base64')
 const accountKey = randomBytes(32).toString('base64')
