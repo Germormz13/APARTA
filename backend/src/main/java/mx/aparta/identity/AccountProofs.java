@@ -71,6 +71,7 @@ public class AccountProofs {
         }
         String code;
         String nextDigest;
+        OffsetDateTime expires = now.plusMinutes(10);
         do {
             code = AccountCrypto.code();
             nextDigest = digest(target, code);
@@ -79,11 +80,11 @@ public class AccountProofs {
                 UPDATE account_email_proofs SET digest=:digest, sent_at=:now, expires_at=:expires,
                     sends=:sends, window_start=:window WHERE flow_id=:id AND purpose=:purpose
                 """).param("id", target.flow()).param("purpose", target.purpose().name()).param("now", now)
-                .param("digest", nextDigest).param("expires", now.plusMinutes(10))
+                .param("digest", nextDigest).param("expires", expires)
                 .param("sends", newWindow ? 1 : proof.sends() + 1)
                 .param("window", newWindow ? now : proof.window()).update();
         notices.discard(target.flow(), target.purpose().name());
-        notices.deliver(target.email(), target.flow(), target.purpose().name(), code);
+        notices.deliver(target.email(), target.flow(), target.purpose().name(), code, expires);
         return true;
     }
 

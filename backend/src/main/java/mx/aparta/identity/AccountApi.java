@@ -112,6 +112,7 @@ class AccountApi {
     @GetMapping("/registration")
     Registration resume(HttpServletRequest request) {
         requireAnonymous();
+        settings.requireRegistration();
         UUID flow = signupFlow(request);
         return new Registration(flow, identities.signupVerified(flow));
     }
@@ -140,6 +141,7 @@ class AccountApi {
     @ResponseStatus(HttpStatus.CREATED)
     Verified finishRegistration(@RequestBody Finish input, HttpServletRequest request, HttpServletResponse response) {
         requireAnonymous();
+        settings.requireRegistration();
         UUID flow = signupFlow(request);
         AccountWebAuthn.Challenge challenge = passkeys.take(request);
         if (challenge.ticket().purpose() != Purpose.ENROLL || !flow.equals(input.flow()) || !flow.equals(challenge.ticket().target())) {
