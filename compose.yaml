@@ -24,6 +24,7 @@ services:
       - "127.0.0.1:${APARTA_LOCAL_PORT:-8080}:8080"
     environment:
       APARTA_MODE: local
+      APARTA_PAYMENTS_ISSUANCE_ENABLED: ${APARTA_PAYMENTS_ISSUANCE_ENABLED:-false}
       APP_BASE_URL: http://127.0.0.1:${APARTA_LOCAL_PORT:-8080}
       DATABASE_URL: jdbc:postgresql://db:5432/aparta_local
       DATABASE_USER: aparta

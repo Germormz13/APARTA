@@ -64,6 +64,7 @@ class PaymentFlowIT {
                 "jdbc:postgresql://127.0.0.1:5432/aparta_test"));
         props.add("spring.datasource.username", () -> System.getenv().getOrDefault("APARTA_TEST_DB_USER", "aparta"));
         props.add("spring.datasource.password", () -> System.getenv().getOrDefault("APARTA_TEST_DB_PASSWORD", ""));
+        props.add("APARTA_PAYMENTS_ISSUANCE_ENABLED", () -> "true");
         props.add("aparta.mode", () -> "local");
         props.add("aparta.session-secret", PaymentFlowIT::secret);
         props.add("aparta.test-password", () -> FIRST);

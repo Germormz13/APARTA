@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.UUID;
 import mx.aparta.audit.AuditLog;
 import mx.aparta.identity.Merchants;
+import mx.aparta.identity.IssuancePolicy;
 import mx.aparta.identity.Merchants.Actor;
 import mx.aparta.orders.OrderStatus;
 import mx.aparta.orders.Orders;
@@ -33,10 +34,13 @@ class PaymentTransactions {
     private final AuditLog audit;
     private final Merchants merchants;
 
+    private final IssuancePolicy issuance;
+
     record Reservation(Attempt attempt, boolean send) {}
 
     PaymentTransactions(Orders orders, PaymentStore store, PayLinks links, AppConfig config, Clock clock,
-                        RequestGuard limits, AuditLog audit, Merchants merchants) {
+                        RequestGuard limits, AuditLog audit, Merchants merchants, IssuancePolicy issuance) {
+        this.issuance = issuance;
         this.orders = orders;
         this.store = store;
         this.links = links;
@@ -51,6 +55,7 @@ class PaymentTransactions {
     public Reservation reserve(Actor requester, UUID orderId, PaymentType type, Long requested, UUID key) {
         Actor actor = merchants.lockActor(requester.id());
         Order order = orders.lockOwned(actor.id(), orderId);
+        issuance.requireEligible(actor);
         Attempt previous = store.byKey(orderId, key).orElse(null);
         if (previous != null) {
             if (previous.type() != type || (requested != null && requested != previous.amount())) {
@@ -58,7 +63,7 @@ class PaymentTransactions {
             }
             return new Reservation(previous, false);
         }
-        if ("disabled".equals(config.mode())) {
+        if (!issuance.enabled()) {
             throw ApiProblem.unavailable();
         }
         if (actor.bankAccount() == null) {

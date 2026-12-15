@@ -106,6 +106,29 @@ class AccountSettingsTest {
                 .withMessageContaining("RESEND_API_KEY");
     }
 
+    @Test
+    void pilotRegistrationAndIssuanceHaveIndependentSwitches() {
+        String keyId = "00000000000000000000000001";
+        String receiver = "00000000000000000000000002";
+        var config = new AppConfig("pey", ORIGIN, SESSION, true, "", "", "[]", ORIGIN + "/privacidad",
+                ORIGIN + "/terminos", "https://api.pey.mx", java.util.UUID.randomUUID().toString(), keyId,
+                "whsec_" + key((byte) 84), 1, 100000, 600);
+        var self = new Merchants.Actor(java.util.UUID.randomUUID(), "SELF", receiver, false);
+        var owner = new Merchants.Actor(java.util.UUID.randomUUID(), "CONFIG", receiver, true);
+        var other = new Merchants.Actor(java.util.UUID.randomUUID(), "Otro CONFIG", keyId, true);
+        for (var flag : java.util.List.of("true", "false")) {
+            var policy = new IssuancePolicy(config, flag, keyId + "/" + receiver);
+            assertThat(cloud(config, true, false, false, KEY, ORIGIN, RP, NOTICE).registration()).isTrue();
+            assertThat(policy.canIssue(self)).isFalse();
+            assertThat(policy.canIssue(other)).isFalse();
+            assertThat(policy.canIssue(owner)).isEqualTo(Boolean.parseBoolean(flag));
+        }
+        org.assertj.core.api.Assertions.assertThatIllegalArgumentException().isThrownBy(() ->
+                new IssuancePolicy(config, "yes", keyId + "/" + receiver));
+        org.assertj.core.api.Assertions.assertThatIllegalArgumentException().isThrownBy(() ->
+                new IssuancePolicy(config, "true", receiver + "/" + keyId));
+    }
+
     private static AccountSettings cloud(AppConfig config, boolean open, boolean onboarding, boolean changes,
                                          String key, String origin, String rp, String notice) {
         return new AccountSettings(config, open, onboarding, changes, key, rp, origin, "resend",

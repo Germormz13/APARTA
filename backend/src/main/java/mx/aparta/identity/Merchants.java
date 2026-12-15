@@ -29,7 +29,7 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
     private final ReceiverRecords receivers;
     private final AccountIdentifiers identifiers;
 
-    public record Actor(UUID id, String name, String bankAccount) {}
+    public record Actor(UUID id, String name, String bankAccount, boolean provisioned) {}
     record Provisioned(UUID id, String login, String displayName, String passwordHash, String bankAccount) {}
 
     public Merchants(JdbcClient jdbc, AppConfig config, ObjectMapper json, PasswordEncoder encoder,
@@ -123,16 +123,16 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
 
     public Actor lockActor(UUID id) {
         Actor actor = findActor(id, true);
-        return new Actor(id, receivers.receiptLabel(id, actor.bankAccount(), actor.name()), actor.bankAccount());
+        return new Actor(id, receivers.receiptLabel(id, actor.bankAccount(), actor.name()), actor.bankAccount(), actor.provisioned());
     }
 
     private Actor findActor(UUID id, boolean lock) {
         // Reservation and promotion exclude each other without blocking the foreign-key checks of payment history.
-        return jdbc.sql(lock ? "SELECT id, display_name, bank_account FROM merchants WHERE id=:id AND enabled FOR NO KEY UPDATE"
-                : "SELECT id, display_name, bank_account FROM merchants WHERE id=:id AND enabled")
+        return jdbc.sql(lock ? "SELECT id, display_name, bank_account, origin FROM merchants WHERE id=:id AND enabled FOR NO KEY UPDATE"
+                : "SELECT id, display_name, bank_account, origin FROM merchants WHERE id=:id AND enabled")
                 .param("id", id)
                 .query((row, index) -> new Actor(row.getObject("id", UUID.class),
-                        row.getString("display_name"), row.getString("bank_account")))
+                        row.getString("display_name"), row.getString("bank_account"), "CONFIG".equals(row.getString("origin"))))
                 .optional().orElseThrow(ApiProblem::missing);
     }
 
