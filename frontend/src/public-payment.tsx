@@ -40,9 +40,10 @@ export function PublicCheckout() {
       {data && <section className="card checkout">
         <span className="symbol blue"><QrCode size={24} aria-hidden="true" /></span>
         <h1>{data.type === 'ANTICIPO' ? 'Anticipo del pedido' : 'Liquidación del pedido'}</h1>
-        <p className="checkout-description">{data.description}</p>
+        {data.description && <p className="checkout-description">{data.description}</p>}
         <div className="checkout-amount"><span>Importe del cobro</span><strong>{money(data.amountCents)} <small>MXN</small></strong></div>
-        <dl className="money-lines"><dt>Destinatario</dt><dd>{data.recipient}</dd>
+        <dl className="money-lines">{data.recipient && <><dt>Destinatario</dt><dd>{data.recipient}</dd></>}
+          <dt>Referencia</dt><dd>{data.reference}</dd>
           <dt>Estado</dt><dd><Badge payment={data.status} /></dd>
           {data.status === 'PENDIENTE' && data.expiresAt &&
             <><dt>Vigencia</dt><dd>{moment(data.expiresAt)} (CDMX)</dd></>}</dl>
@@ -51,6 +52,10 @@ export function PublicCheckout() {
         {data.status === 'PENDIENTE' && data.simulated &&
           <div className="pay-actions"><p><Info size={17} aria-hidden="true" /> Esta operación registra una confirmación de prueba.</p>
             <button className="button primary" disabled={busy} onClick={simulate}>{busy ? 'Procesando prueba…' : 'Simular pago'}</button></div>}
+        {data.status === 'PENDIENTE' && data.checkoutUrl && <div className="pay-actions">
+          <p>Verifica el receptor, el importe y el medio de pago en el checkout. Regresa aquí para consultar la confirmación.</p>
+          <a className="button primary" rel="noreferrer" href={data.checkoutUrl}>Abrir checkout</a>
+        </div>}
         {data.status === 'PENDIENTE' && data.qr && config.data?.mode === 'pey' &&
           <div className="pay-actions">
             <p><Info size={17} aria-hidden="true" /> Abre CoDi en tu app bancaria. Verifica el importe y el destinatario antes de confirmar.</p>

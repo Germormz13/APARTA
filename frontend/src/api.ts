@@ -26,7 +26,7 @@ export type AuditEntry = {
 }
 export type Detail = { order: OrderRow & { balanceCents: number }; payments: Payment[]; audit: AuditEntry[] }
 export type PublicPayment = {
-  type: PaymentType; description: string; recipient: string; amountCents: number; status: PaymentStatus
+  type: PaymentType; description: string | null; recipient: string | null; reference: string; checkoutUrl: string | null; amountCents: number; status: PaymentStatus
   expiresAt: string | null; qr: string | null; simulated: boolean; receipt: Receipt | null
 }
 

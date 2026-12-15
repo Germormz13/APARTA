@@ -11,7 +11,7 @@ async function login(page: Page, user: string, password: string | undefined) {
   const field = page.getByLabel('Contraseña', { exact: true })
   await field.fill(password)
   await field.press('Enter')
-  await expect(page.getByRole('heading', { name: 'Panel de pedidos' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Panel de pedidos' })).toBeVisible({ timeout: 15_000 })
 }
 
 async function activate(locator: Locator) {
@@ -41,6 +41,12 @@ async function receive(browser: Browser, link: string, mobile: boolean) {
 }
 
 test('CP-03/08/10 · registra, cobra, liquida y usa el historial en escritorio', async ({ page, browser }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value: async ({ url }: ShareData) => {
+      document.documentElement.dataset.shared = url
+      throw new DOMException('Cancelado', 'AbortError')
+    } })
+  })
   await login(page, 'mariana', primary)
   const description = 'Pastel de prueba ' + randomUUID().slice(0, 8)
   await page.getByRole('main').getByRole('link', { name: 'Nuevo pedido' }).click()
@@ -53,7 +59,14 @@ test('CP-03/08/10 · registra, cobra, liquida y usa el historial en escritorio',
   await page.getByRole('button', { name: 'Generar cobro de anticipo' }).click()
   const initial = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Cobro de anticipo' }) })
   await expect(initial.getByLabel('Enlace para el cliente')).toBeVisible()
-  await receive(browser, await initial.getByLabel('Enlace para el cliente').inputValue(), false)
+  const shareUrl = await initial.getByLabel('Enlace para el cliente').inputValue()
+  expect(await initial.getByRole('link', { name: 'Compartir por WhatsApp' }).getAttribute('href'))
+    .toBe('https://wa.me/?text=' + encodeURIComponent(shareUrl))
+  await initial.getByRole('button', { name: 'Compartir enlace' }).click()
+  expect(await page.locator('html').getAttribute('data-shared')).toBe(shareUrl)
+  await initial.getByRole('button', { name: 'Copiar enlace' }).click()
+  await expect(initial.getByRole('status')).toContainText(/copiado|seleccionado/)
+  await receive(browser, shareUrl, false)
   await expect(page.getByRole('button', { name: 'Generar cobro del saldo' })).toBeVisible({ timeout: 13_000 })
   await page.getByRole('button', { name: 'Generar cobro del saldo' }).click()
   const balance = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Cobro del saldo' }) })

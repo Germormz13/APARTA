@@ -102,7 +102,7 @@ function stateName(value: string) {
   return orderLabels[value as keyof typeof orderLabels] || paymentLabels[value as keyof typeof paymentLabels] || value
 }
 
-export function OrderDetail({ mode }: { mode?: string }) {
+export function OrderDetail({ mode, canCharge }: { mode?: string; canCharge: boolean }) {
   const { id } = useParams()
   const base = '/api/orders/' + encodeURIComponent(id || '')
   const { data, error, reload } = useResource<Detail>(base, 7000)
@@ -134,7 +134,7 @@ export function OrderDetail({ mode }: { mode?: string }) {
   const active = payments.some(payment => ['CREANDO', 'PENDIENTE', 'INCIERTO'].includes(payment.status))
   const review = payments.some(payment => payment.reviewRequired)
   const type = order.status === 'PENDIENTE_ANTICIPO' ? 'ANTICIPO' : order.status === 'ANTICIPADO' ? 'SALDO' : null
-  const actionable = !active && !review && type !== null && order.balanceCents > 0 && mode !== 'disabled'
+  const actionable = !active && !review && type !== null && order.balanceCents > 0 && canCharge
 
   return <>
     <Link to="/" className="back-link"><ArrowLeft size={17} aria-hidden="true" /> Volver al panel</Link>
@@ -148,7 +148,7 @@ export function OrderDetail({ mode }: { mode?: string }) {
           <div className="section-heading no-padding"><div><h2>Cobros del pedido</h2>
             <p>Genera y comparte el enlace de cada cobro.</p></div></div>
           {review && <div className="feedback" role="status">El pedido tiene una discrepancia. Contacta a soporte con la referencia de actividad.</div>}
-          {mode === 'disabled' && <div className="feedback" role="status">Los cobros están deshabilitados en esta instancia.</div>}
+          {!canCharge && <div className="feedback" role="status">La emisión de cobros está pausada o no está habilitada para esta cuenta.</div>}
           {actionable && <div className="charge-action">
             <div><strong>{type === 'ANTICIPO' ? 'Anticipo previsto' : 'Saldo por liquidar'}</strong>
               <span>{money(type === 'ANTICIPO' ? order.advanceCents : order.balanceCents)} MXN</span></div>
@@ -202,6 +202,17 @@ function PaymentCard({ payment, simulated, disabled, operation, reconcile, first
   const [copyState, setCopyState] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const url = payment.shareUrl
+  async function share() {
+    if (!url) return
+    try {
+      await navigator.share({ url })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      field.current?.focus()
+      field.current?.select()
+      setCopyState('Selecciona Copiar enlace o usa el comando Copiar de tu dispositivo.')
+    }
+  }
   async function copy() {
     if (!url) return
     try {
@@ -223,10 +234,11 @@ function PaymentCard({ payment, simulated, disabled, operation, reconcile, first
         <button className="button outline small" onClick={copy}><Copy size={16} aria-hidden="true" /> Copiar enlace</button></div>
       <div className="button-row">
         <a className="text-link" href={url} target="_blank" rel="noreferrer">Abrir enlace <ExternalLink size={14} aria-hidden="true" /></a>
+        {typeof navigator.share === 'function' && <button className="button outline small" onClick={share}>Compartir enlace</button>}
         {!payment.receipt && <a className="text-link" target="_blank" rel="noreferrer"
-          href={'https://wa.me/?text=' + encodeURIComponent('Consulta el cobro de APARTA: ' + url)}>Compartir por WhatsApp <ExternalLink size={14} aria-hidden="true" /></a>}
+          href={'https://wa.me/?text=' + encodeURIComponent(url)}>Compartir por WhatsApp <ExternalLink size={14} aria-hidden="true" /></a>}
       </div>
-      <div className="sr-only" role="status">{copyState}</div>
+      <div role="status">{copyState}</div>
     </div>}
     {payment.receipt && <details className="receipt-expander" open={first}>
       <summary>Ver comprobante <ChevronDown aria-hidden="true" size={16} /></summary>
