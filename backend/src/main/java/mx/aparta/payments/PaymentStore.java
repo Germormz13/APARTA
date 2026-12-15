@@ -22,7 +22,7 @@ class PaymentStore {
     private final JdbcClient jdbc;
 
     record Attempt(UUID id, UUID orderId, PaymentType type, long amount, PaymentStatus status, String provider,
-                   String reference, String account, String recipient, String qr, boolean review,
+                   String reference, String account, String recipient, String qr, String checkoutUrl, String keyId, Long requested, boolean review,
                    Instant created, Instant payUntil, Instant publicUntil, String transaction, Instant confirmed) {}
 
     PaymentStore(JdbcClient jdbc) {
@@ -30,14 +30,14 @@ class PaymentStore {
     }
 
     Attempt create(UUID id, UUID order, UUID key, PaymentType type, long cents, String provider,
-                   String bank, String recipient, String hash, Instant now) {
+                   String bank, String recipient, String hash, Instant now, Long requested, String keyId) {
         jdbc.sql("""
                 INSERT INTO payment_attempts(id, order_id, request_key, kind, amount_cents, status, provider,
-                    bank_account, recipient_name, public_token_hash, created_at, public_until)
-                VALUES (:id, :orderId, :key, :type, :cents, 'CREANDO', :provider, :bank, :recipient, :hash, :now, :until)
+                    bank_account, recipient_name, public_token_hash, created_at, public_until, requested_cents, provider_key_id)
+                VALUES (:id, :orderId, :key, :type, :cents, 'CREANDO', :provider, :bank, :recipient, :hash, :now, :until, :requested, :keyId)
                 """).param("id", id).param("orderId", order).param("key", key).param("type", type.name())
                 .param("cents", cents).param("provider", provider).param("bank", bank).param("recipient", recipient)
-                .param("hash", hash).param("now", utc(now)).param("until", utc(now.plusSeconds(7 * 86_400L)))
+                .param("keyId", keyId).param("requested", requested).param("hash", hash).param("now", utc(now)).param("until", utc(now.plusSeconds(7 * 86_400L)))
                 .update();
         return get(id);
     }
@@ -45,6 +45,11 @@ class PaymentStore {
     Attempt get(UUID id) {
         return jdbc.sql(ATTEMPTS + "WHERE p.id=:id").param("id", id).query(PaymentStore::map)
                 .optional().orElseThrow(ApiProblem::missing);
+    }
+
+    Attempt lock(UUID id) {
+        return jdbc.sql(ATTEMPTS + "WHERE p.id=:id FOR NO KEY UPDATE OF p").param("id", id)
+                .query(PaymentStore::map).optional().orElseThrow(ApiProblem::missing);
     }
 
     Optional<Attempt> byKey(UUID order, UUID key) {
@@ -95,11 +100,23 @@ class PaymentStore {
                 .param("transaction", notice.transaction()).param("at", utc(notice.paidAt())).update() == 1;
     }
 
+    void lockReference(String reference) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:ref, 1))")
+                .param("ref", reference).query((row, index) -> true).single();
+    }
+
+    void bindRecovered(Attempt attempt, String reference, int seconds) {
+        jdbc.sql("UPDATE payment_attempts SET provider_ref=:ref, status='INCIERTO', pay_until=:until WHERE id=:id")
+                .param("id", attempt.id()).param("ref", reference)
+                .param("until", utc(attempt.created().plusSeconds(seconds))).update();
+    }
+
     void created(UUID id, PaymentProvider.Created created) {
         jdbc.sql("""
-                UPDATE payment_attempts SET status='PENDIENTE', provider_ref=:ref, qr_payload=:qr,
+                UPDATE payment_attempts SET status=:status, provider_ref=:ref, qr_payload=:qr, checkout_url=:checkout,
                     recipient_name=:recipient, pay_until=:until WHERE id=:id
-                """).param("id", id).param("ref", created.reference()).param("qr", created.qr())
+                """).param("id", id).param("status", created.checkoutUrl() == null ? "PENDIENTE" : "INCIERTO")
+                .param("ref", created.reference()).param("qr", created.qr()).param("checkout", created.checkoutUrl())
                 .param("recipient", created.recipient()).param("until", utc(created.payUntil())).update();
     }
 
@@ -145,7 +162,7 @@ class PaymentStore {
                 PaymentType.valueOf(row.getString("kind")), row.getLong("amount_cents"),
                 PaymentStatus.valueOf(row.getString("status")), row.getString("provider"), row.getString("provider_ref"),
                 row.getString("bank_account"), row.getString("recipient_name"), row.getString("qr_payload"),
-                row.getBoolean("review_required"), instant(row, "created_at"), instant(row, "pay_until"),
+                row.getString("checkout_url"), row.getString("provider_key_id"), row.getObject("requested_cents", Long.class), row.getBoolean("review_required"), instant(row, "created_at"), instant(row, "pay_until"),
                 instant(row, "public_until"), row.getString("transaction_ref"), instant(row, "confirmed_at"));
     }
 }

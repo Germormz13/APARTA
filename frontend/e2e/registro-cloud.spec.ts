@@ -1,16 +1,21 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createServer, request, type Server } from 'node:http'
 import { createServer as createTlsServer } from 'node:https'
 import { delimiter, join, resolve } from 'node:path'
+import { exerciseRedeliveries } from './pilot-load'
 
+const runLoad = process.env.APARTA_E2E_LINK_LOAD === 'true'
 const host = 'aparta-cloud.test'
 const notice = 'aparta-cloud-qa'
 const db = process.env.APARTA_CLOUD_E2E_DB
 const enabled = process.env.APARTA_CLOUD_E2E === 'true'
+const linkId = '00000000000000000000000003'
+const transactionId = '00000000000000000000000004'
+const webhookKey = randomBytes(32)
 const configPassword = randomUUID()
 const sessionKey = randomBytes(32).toString('base64')
 const accountKey = randomBytes(32).toString('base64')
@@ -28,7 +33,7 @@ async function listen(server: Server) {
   return address.port
 }
 
-function startApp(origin: string, mailPort: number, registration: boolean, database = db) {
+function startApp(origin: string, mailPort: number, peyPort: number, registration: boolean, database = db) {
   const backend = resolve('../backend')
   const deps = readFileSync(join(backend, 'target', 'cloud-e2e-classpath.txt'), 'utf8').trim()
   const classpath = [join(backend, 'target', 'classes'), join(backend, 'target', 'test-classes'), deps].join(delimiter)
@@ -36,7 +41,11 @@ function startApp(origin: string, mailPort: number, registration: boolean, datab
   const child = spawn(java, ['-cp', classpath, 'mx.aparta.identity.CloudBrowserFixture'], {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, APARTA_MODE: 'disabled', DATABASE_URL: database, DATABASE_USER: 'aparta',
+    env: { ...process.env, APARTA_MODE: 'pey', APARTA_PAYMENTS_ISSUANCE_ENABLED: String(registration),
+      PEY_API_CREDENTIAL: randomUUID(), PEY_API_KEY_ID: '00000000000000000000000001',
+      PEY_VERIFIED_RECEIVER_BINDING: '00000000000000000000000001/00000000000000000000000002',
+      WEBHOOK_SECRET: 'whsec_' + webhookKey.toString('base64'), PEY_MIN_CENTS: '1', PEY_MAX_CENTS: '100000',
+      DATABASE_URL: database, DATABASE_USER: 'aparta',
       DATABASE_PASSWORD: process.env.APARTA_CLOUD_E2E_DB_PASSWORD ?? '', APP_BIND_ADDRESS: '127.0.0.1', PORT: '0',
       APP_BASE_URL: origin, APARTA_ORIGIN: origin, APARTA_RP_ID: host, SESSION_COOKIE_SECURE: 'true',
       APARTA_TRUSTED_PROXY_CIDRS: '127.0.0.1', SESSION_SECRET: sessionKey, APARTA_ACCOUNT_SECRET: accountKey,
@@ -44,7 +53,7 @@ function startApp(origin: string, mailPort: number, registration: boolean, datab
       APARTA_ACCOUNT_NOTICE_VERSION: notice, APARTA_PRIVACY_URL: origin + '/privacidad',
       APARTA_TERMS_URL: origin + '/terminos', APARTA_REGISTRATION_ENABLED: String(registration),
       APARTA_BANK_ONBOARDING_ENABLED: 'false', APARTA_BANK_CHANGES_ENABLED: 'false',
-      APARTA_CLOUD_E2E_MAIL_PORT: String(mailPort), APARTA_CLOUD_E2E_CONFIG_PASSWORD: configPassword },
+      APARTA_CLOUD_E2E_MAIL_PORT: String(mailPort), APARTA_CLOUD_E2E_PEY_PORT: String(peyPort), APARTA_CLOUD_E2E_CONFIG_PASSWORD: configPassword },
   })
   const log = { text: '' }
   child.stderr.on('data', (chunk: Buffer) => { log.text += chunk.toString('utf8') })
@@ -132,7 +141,7 @@ async function login(page: Page, username: string, password: string) {
 }
 
 test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuperación con registro pausado', async ({ playwright }, testInfo) => {
-  test.setTimeout(185_000)
+  test.setTimeout(runLoad ? 700_000 : 185_000)
   expect(db).toMatch(/^jdbc:postgresql:\/\/127\.0\.0\.1:\d+\/aparta_cloud_e2e$/)
   const tlsDir = testInfo.outputPath('tls')
   mkdirSync(tlsDir, { recursive: true })
@@ -163,6 +172,37 @@ test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuper
     return code()!
   }
 
+  let link: { amount: number; clientReferenceId: string; successUrl: string; backUrl: string } | undefined
+  let posted = 0
+  let paidAt = 0
+  const pey = createServer(async (req, res) => {
+    const bank = '00000000000000000000000002'
+    const entry = { id: transactionId, transactionId, amount: 150, amountBreakdown: { base: 150 },
+      datePaid: paidAt, status: 'PAID', paymentMethod: 'CODI', currency: 'MXN', payableType: 'PAYMENT_LINK', payableId: linkId }
+    let result: unknown
+    switch (req.url) {
+      case '/bank-account/' + bank:
+        result = { id: bank, name: 'Taller de prueba', codiStatus: 'ACTIVE' }
+        break
+      case '/payment-link/create': {
+        const chunks: Buffer[] = []
+        for await (const chunk of req) chunks.push(chunk as Buffer)
+        link = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof link
+        posted++
+        result = { id: linkId, url: 'https://app.pey.mx/payment-link/' + linkId }
+        break
+      }
+      case '/payment-link/' + linkId:
+        result = { ...link, id: linkId, paymentMethods: ['CODI'], status: paidAt ? 'PAID' : 'PENDING', remainingAmount: paidAt ? 0 : 150,
+          transactionCount: paidAt ? 1 : 0, transactions: paidAt ? [entry] : [] }
+        break
+      case '/transaction/' + transactionId: result = entry; break
+      case '/transaction/api-key': result = { items: [entry] }; break
+      default: res.writeHead(404).end(); return
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
+  })
+
   let upstream = 0
   const proxy = createTlsServer({ key: readFileSync(keyPath), cert }, (incoming, outgoing) => {
     const forward = request({ hostname: '127.0.0.1', port: upstream, method: incoming.method, path: incoming.url,
@@ -178,7 +218,8 @@ test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuper
   try {
     const origin = 'https://' + host + ':' + await listen(proxy)
     const mailPort = await listen(mail)
-    const open = startApp(origin, mailPort, true)
+    const peyPort = await listen(pey)
+    const open = startApp(origin, mailPort, peyPort, true)
     runs.push(open)
     upstream = await open.ready
     browser = await playwright.chromium.launch({ executablePath: process.env.APARTA_BROWSER_PATH, args: [
@@ -194,7 +235,7 @@ test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuper
     expect(health.status).toBe(200)
     expect(health.body).toMatchObject({ status: 'UP' })
     expect((await api(page, '/api/config')).body).toEqual({
-      mode: 'disabled', registration: true, secureAccounts: true, accountCapture: false,
+      mode: 'pey', registration: true, secureAccounts: true, accountCapture: false,
       bankOnboarding: false, bankChanges: false, accountOrigin: origin, accountNotice: notice,
       privacyUrl: origin + '/privacidad', termsUrl: origin + '/terminos',
     })
@@ -243,6 +284,7 @@ test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuper
     await page.getByRole('link', { name: 'Ir al panel' }).click()
     await expect(page.getByRole('button', { name: 'Cerrar sesión' })).toBeVisible()
     await page.getByRole('button', { name: 'Cerrar sesión' }).click()
+    await expect(page.getByRole('heading', { name: 'Acceso a comercios' })).toBeVisible()
     await login(page, username, password)
     const ownProfile = await api<{ id: string }>(page, '/api/account')
     expect(ownProfile.status).toBe(200)
@@ -252,10 +294,30 @@ test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuper
     expect(order.status).toBe(201)
     expect(order.body).toMatchObject({ totalCents: 101, advanceCents: 51, confirmedCents: 0 })
     const orderPath = '/api/orders/' + order.body?.id
-    expect((await api(page, orderPath + '/payments', { key: randomUUID(), data: { type: 'ANTICIPO' } })).status).toBe(503)
+    expect((await api(page, orderPath + '/payments', { key: randomUUID(), data: { type: 'ANTICIPO' } })).status).toBe(403)
+
+    const merchant = await browser.newPage({ baseURL: origin })
+    await merchant.goto('/')
+    expect((await api(merchant, '/api/auth/login', { form: { username: 'comercio-config', password: configPassword } })).status).toBe(204)
+    const sale = await api<{ id: string }>(merchant, '/api/orders', { key: randomUUID(),
+      data: { description: 'Pedido privado', totalCents: 50000, advanceCents: 15000 } })
+    const paymentPath = '/api/orders/' + sale.body!.id + '/payments'
+    const issue = { key: randomUUID(), data: { type: 'ANTICIPO' } }
+    const charge = await api<{ id: string; shareUrl: string }>(merchant, paymentPath, issue)
+    expect(charge.status).toBe(201)
+    expect((await api(merchant, paymentPath, issue)).body).toEqual(charge.body)
+    expect(posted).toBe(1)
+    expect(link).toMatchObject({ clientReferenceId: charge.body!.id, amount: 150, hasTip: false, isMultiplePayments: false })
+    const guest = await browser.newPage({ baseURL: origin })
+    await guest.goto(charge.body!.shareUrl)
+    await expect(guest.getByRole('link', { name: 'Abrir checkout' })).toHaveAttribute('href', 'https://app.pey.mx/payment-link/' + linkId)
+    await expect(guest.getByText('Pedido privado')).toHaveCount(0)
+    await guest.goto(charge.body!.shareUrl.replace('/p#', '/p?paid=true#'))
+    await expect(guest.getByText('Pendiente', { exact: true })).toBeVisible()
 
     await stop(open.child)
-    const paused = startApp(origin, mailPort, false, restoredDatabase())
+    const restored = restoredDatabase()
+    const paused = startApp(origin, mailPort, peyPort, false, restored)
     runs.push(paused)
     upstream = await paused.ready
     await page.goto('/')
@@ -282,6 +344,25 @@ test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuper
     expect((await api(legacy, '/api/auth/login', { form: { username: 'comercio-config', password: configPassword } })).status).toBe(204)
     expect((await api(legacy, '/api/session')).body).toMatchObject({ registered: false, canCharge: false })
     expect((await api(legacy, orderPath)).status).toBe(404)
+    expect((await api(legacy, paymentPath, issue)).body).toEqual(charge.body)
+    paidAt = Math.floor(Date.now() / 1000)
+    const event = JSON.stringify({ type: 'payment_link.status_updated', apiKeyId: '00000000000000000000000001',
+      paymentLinkId: linkId, status: 'paid', clientReferenceId: charge.body!.id, transactions: [{ transactionId }] })
+    const message = randomUUID()
+    const signature = createHmac('sha256', webhookKey).update(message + '.' + paidAt + '.' + event).digest('base64')
+    for (let delivery = 0; delivery < 2; delivery++) {
+      const status = await page.evaluate(async ({ event, message, paidAt, signature }) => {
+        const result = await fetch('/api/webhooks/pey', { method: 'POST', headers: { 'Content-Type': 'application/json',
+          'webhook-id': message, 'webhook-timestamp': String(paidAt), 'webhook-signature': 'v1,' + signature }, body: event })
+        return result.status
+      }, { event, message, paidAt, signature })
+      expect(status).toBe(204)
+    }
+    await expect.poll(async () => (await api<{ order: { balanceCents: number } }>(legacy,
+      '/api/orders/' + sale.body!.id)).body?.order.balanceCents, { timeout: 20_000 }).toBe(35000)
+    expect((await api(legacy, paymentPath, { key: randomUUID(), data: { type: 'SALDO' } })).status).toBe(503)
+    expect(posted).toBe(1)
+    if (runLoad) await exerciseRedeliveries(upstream, webhookKey, event, restored!)
     expect((await api(legacy, '/api/auth/logout', {})).status).toBe(204)
 
     const recovery = await browser.newPage({ baseURL: origin })
@@ -312,5 +393,6 @@ test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuper
     await Promise.all(runs.map(run => stop(run.child)))
     proxy.close()
     mail.close()
+    pey.close()
   }
 })

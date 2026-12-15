@@ -12,7 +12,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
-import java.util.List;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import mx.aparta.payments.PaymentProvider;
@@ -23,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
 
 class PeyProviderTest {
     private static final String BANK = "01JBAVWE4NS5TGXHWGMX3KH23Q";
-    private static final String QR = "35a13c183a";
+    private static final String LINK = "00000000000000000000000001";
     private static final String TX = "01M3QR8H0RH0XBCKYYD242YXNV";
     private final ObjectMapper json = new ObjectMapper();
 
@@ -31,21 +31,32 @@ class PeyProviderTest {
     void usesDocumentedPathsAndRequiresOfficialReceiverEvidence() throws IOException {
         HttpServer fixture = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicReference<JsonNode> posted = new AtomicReference<>();
-        AtomicReference<String> receiverResponse = new AtomicReference<>("{\"items\":[]}");
+        String returnUrl = "https://aparta.test/p#synthetic";
+        UUID attempt = UUID.randomUUID();
+        String key = "00000000000000000000000002";
+        String detail = """
+                {"id":"%s","status":"PAID","paymentMethod":"CODI","currency":"MXN","payableType":"PAYMENT_LINK",
+                 "payableId":"%s","amount":602.05,"amountBreakdown":{"base":600.05,"fee":2},"datePaid":1792767600}
+                """.formatted(TX, LINK);
+        AtomicReference<String> evidence = new AtomicReference<>(detail);
+        AtomicReference<String> url = new AtomicReference<>("https://app.pey.mx/payment-link/" + LINK);
         fixture.createContext("/", request -> {
             String path = request.getRequestURI().getPath();
             switch (path) {
                 case "/bank-account/" + BANK -> answer(request, """
                         {"id":"%s","name":"Comercio sintético","codiStatus":"ACTIVE"}""".formatted(BANK));
-                case "/codi/qr" -> {
+                case "/payment-link/create" -> {
                     posted.set(json.readTree(request.getRequestBody()));
-                    answer(request, """
-                            {"id":"%s","qrString":"QR-DE-PRUEBA"}""".formatted(QR));
+                    answer(request, json.writeValueAsString(java.util.Map.of("id", LINK, "url", url.get())));
                 }
-                case "/transaction/codi/qr/" + QR -> answer(request, """
-                        {"items":[{"id":"%s","status":"PAID","paymentMethod":"CODI","currency":"MXN",
-                        "amount":600.05,"datePaid":1792767600}],"nextToken":null}""".formatted(TX));
-                case "/transaction/bank-account/" + BANK -> answer(request, receiverResponse.get());
+                case "/payment-link/" + LINK -> answer(request, """
+                        {"id":"%s","clientReferenceId":"%s","successUrl":"%s","backUrl":"%s",
+                         "hasTip":false,"isMultiplePayments":false,"status":"PAID","amount":600.05,"remainingAmount":0,
+                         "transactionCount":1,"transactions":[{"transactionId":"%s","paymentMethod":"CODI",
+                         "datePaid":1792767600,"amount":602.05,"amountBreakdown":{"base":600.05,"fee":2}}]}
+                        """.formatted(LINK, attempt, returnUrl, returnUrl, TX));
+                case "/transaction/" + TX -> answer(request, evidence.get());
+                case "/transaction/api-key" -> answer(request, "{\"items\":[" + detail + "]}");
                 default -> {
                     request.sendResponseHeaders(404, -1);
                     request.close();
@@ -57,25 +68,34 @@ class PeyProviderTest {
             String endpoint = "http://127.0.0.1:" + fixture.getAddress().getPort();
             String secret = Base64.getEncoder().encodeToString(new SecureRandom().generateSeed(32));
             PeyProvider provider = new PeyProvider(new AppConfig("local", endpoint, secret, false, "", "", "[]",
-                    "", "", endpoint, secret, "", "", 0, 0, 600),
-                    Clock.fixed(Instant.parse("2026-10-23T15:00:00Z"), ZoneOffset.UTC), json);
-            UUID attempt = UUID.randomUUID();
-            PaymentProvider.Created created = provider.create(new PaymentProvider.Create(attempt, 60_005, BANK, "Prueba"));
-            assertThat(created.reference()).isEqualTo(QR);
-            assertThat(created.recipient()).isEqualTo("Comercio sintético");
+                    "", "", endpoint, secret, key, "", 0, 0, 600),
+                    Clock.fixed(Instant.parse("2026-10-23T15:00:00Z"), ZoneOffset.UTC), json, key + "/" + BANK);
+            var command = new PaymentProvider.Create(attempt, 60_005, BANK, "Prueba", returnUrl);
+            PaymentProvider.Created created = provider.create(command);
+            assertThat(created.reference()).isEqualTo(LINK);
+            assertThat(created.checkoutUrl()).isEqualTo(url.get());
             assertThat(posted.get().path("amount").asText()).isEqualTo("600.05");
-            assertThat(posted.get().path("bankAccountId").asText()).isEqualTo(BANK);
-            assertThat(posted.get().path("metadata").path("apartaAttempt").asText()).isEqualTo(attempt.toString());
-            PaymentProvider.Query query = new PaymentProvider.Query(QR, BANK);
-            assertThat(provider.query(query)).isEqualTo(new PaymentProvider.Status(false, List.of()));
-            receiverResponse.set("""
-                    {"items":[{"id":"%s","status":"PAID","paymentMethod":"CODI","currency":"MXN",
-                    "payableType":"API_CODI_QR","payableId":"%s","amount":600.05}],"nextToken":null}""".formatted(TX, QR));
+            assertThat(posted.get().has("bankAccountId")).isFalse();
+            assertThat(posted.get().path("clientReferenceId").asText()).isEqualTo(attempt.toString());
+            assertThat(posted.get().path("hasTip").asText()).isEqualTo("false");
+            assertThat(posted.get().path("isMultiplePayments").asText()).isEqualTo("false");
+            var query = new PaymentProvider.Query(attempt, LINK, BANK, 60_005, returnUrl, key);
             assertThat(provider.query(query).notices()).singleElement().satisfies(event -> {
                 assertThat(event.bankAccount()).isEqualTo(BANK);
                 assertThat(event.transaction()).isEqualTo(TX);
                 assertThat(event.cents()).isEqualTo(60_005);
             });
+            for (String invalid : java.util.List.of(detail.replace("MXN", "USD"), detail.replace("CODI", "CARD"),
+                    detail.replace("PAID", "PENDING"), detail.replace("600.05", "600.06"),
+                    detail.replace("PAYMENT_LINK", "API_CODI_QR"), detail.replace(LINK, TX),
+                    detail.replace("\"fee\":2", "\"tip\":2"))) {
+                evidence.set(invalid);
+                assertThatThrownBy(() -> provider.query(query)).isInstanceOf(PaymentProvider.Discrepancy.class);
+            }
+            assertThatThrownBy(() -> provider.query(new PaymentProvider.Query(attempt, LINK, TX, 60_005, returnUrl, key)))
+                    .isInstanceOf(PaymentProvider.Discrepancy.class);
+            url.set("https://untrusted.invalid/payment-link/" + LINK);
+            assertThatThrownBy(() -> provider.create(command)).isInstanceOf(PaymentProvider.Uncertain.class);
         } finally {
             fixture.stop(0);
         }

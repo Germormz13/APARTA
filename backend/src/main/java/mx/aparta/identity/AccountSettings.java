@@ -114,7 +114,7 @@ public final class AccountSettings {
     }
 
     private void requireCloud(AppConfig config, boolean onboarding, boolean replacements) {
-        if (!"disabled".equals(config.mode())) {
+        if ("local".equals(config.mode())) {
             throw invalid("APARTA_MODE");
         }
         if (onboarding) {
@@ -128,6 +128,9 @@ public final class AccountSettings {
         }
         if (MessageDigest.isEqual(secret, key(config.sessionSecret(), "SESSION_SECRET"))) {
             throw new IllegalStateException("APARTA_ACCOUNT_SECRET y SESSION_SECRET requieren llaves distintas.");
+        }
+        if ("pey".equals(config.mode()) && MessageDigest.isEqual(secret, key(config.webhookSecret().substring(6), "WEBHOOK_SECRET"))) {
+            throw new IllegalStateException("APARTA_ACCOUNT_SECRET y WEBHOOK_SECRET requieren llaves distintas.");
         }
         requireHttps(config.privacyUrl(), "APARTA_PRIVACY_URL");
         requireHttps(config.termsUrl(), "APARTA_TERMS_URL");

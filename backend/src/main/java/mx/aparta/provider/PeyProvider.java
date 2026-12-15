@@ -9,8 +9,6 @@ import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import mx.aparta.payments.PaymentProvider;
@@ -28,12 +26,15 @@ import tools.jackson.databind.ObjectReader;
 class PeyProvider implements PaymentProvider {
     private final AppConfig config;
     private final Clock clock;
+    private final String receiverBinding;
     private final ObjectMapper json;
     private final ObjectReader reader;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
-    PeyProvider(AppConfig config, Clock clock, ObjectMapper json) {
+    PeyProvider(AppConfig config, Clock clock, ObjectMapper json,
+                @org.springframework.beans.factory.annotation.Value("${PEY_VERIFIED_RECEIVER_BINDING:}") String receiverBinding) {
+        this.receiverBinding = receiverBinding;
         this.config = config;
         this.clock = clock;
         this.json = json;
@@ -42,6 +43,9 @@ class PeyProvider implements PaymentProvider {
 
     @Override
     public Created create(Create request) {
+        if (!bound(config.peyApiKeyId(), request.bankAccount())) {
+            throw new Rejected();
+        }
         JsonNode account;
         try {
             account = exchange("/bank-account/" + request.bankAccount(), null);
@@ -55,70 +59,119 @@ class PeyProvider implements PaymentProvider {
                 || receiver.isBlank() || receiver.length() > 120 || receiver.chars().anyMatch(Character::isISOControl)) {
             throw new Rejected();
         }
-        JsonNode result = exchange("/codi/qr", Map.of(
+        JsonNode result = exchange("/payment-link/create", Map.of(
                 "amount", BigDecimal.valueOf(request.amountCents(), 2),
-                "concept", "APARTA " + request.attempt().toString().substring(0, 8),
-                "expiration", config.paySeconds(),
-                "generateImage", false,
-                "bankAccountId", request.bankAccount(),
-                "metadata", Map.of("apartaAttempt", request.attempt().toString())));
+                "successUrl", request.returnUrl(), "backUrl", request.returnUrl(),
+                "hasTip", false, "isMultiplePayments", false,
+                "clientReferenceId", request.attempt().toString()));
         String reference = result.path("id").asText();
-        String qr = result.path("qrString").asText();
-        if (!qrId(reference) || qr.isBlank() || qr.length() > 2048) {
+        String url = result.path("url").asText();
+        if (!AppConfig.ulid(reference) || !("https://app.pey.mx/payment-link/" + reference).equals(url)) {
             throw new Uncertain();
         }
-        return new Created(reference, qr, receiver, clock.instant().plusSeconds(config.paySeconds()));
+        return new Checkout(reference, url, receiver, clock.instant().plusSeconds(config.paySeconds()));
     }
 
     @Override
     public Status query(Query request) {
-        JsonNode result = exchange("/transaction/codi/qr/" + request.reference(), null);
-        JsonNode items = result.path("items");
-        if (!items.isArray()) {
-            throw new Uncertain();
+        if (!AppConfig.ulid(request.reference()) || !bound(request.keyId(), request.bankAccount())) {
+            throw new Discrepancy();
         }
-        List<Notice> notices = new ArrayList<>();
-        boolean clear = !result.hasNonNull("nextToken");
-        JsonNode bankItems = null;
-        for (JsonNode item : items) {
-            String transaction = item.path("id").asText();
-            if (!"PAID".equals(item.path("status").asText()) || !AppConfig.ulid(transaction)
-                    || !"CODI".equals(item.path("paymentMethod").asText()) || !"MXN".equals(item.path("currency").asText())) {
-                clear = false;
-                continue;
-            }
-            if (bankItems == null) {
-                bankItems = exchange("/transaction/bank-account/" + request.bankAccount(), null).path("items");
-            }
-            Long cents = cents(item.path("amount"));
-            Instant paidAt = time(item.path("datePaid"));
-            if (cents == null || paidAt == null || !bankMatches(bankItems, request, transaction, cents)) {
-                // Give the official webhook or the next lookup time to settle the missing evidence.
-                clear = false;
-                continue;
-            }
-            notices.add(new Notice("pey_consulta", "txn:" + transaction, request.reference(),
-                    transaction, request.bankAccount(), cents, paidAt, null));
+        JsonNode link = exchange("/payment-link/" + request.reference(), null);
+        if (!request.reference().equals(link.path("id").asText())
+                || !request.attempt().toString().equals(link.path("clientReferenceId").asText())
+                || !Long.valueOf(request.amountCents()).equals(cents(link.path("amount")))
+                || !link.path("hasTip").isBoolean() || link.path("hasTip").booleanValue()
+                || !link.path("isMultiplePayments").isBoolean() || link.path("isMultiplePayments").booleanValue()
+                || !request.returnUrl().equals(link.path("successUrl").asText())
+                || !request.returnUrl().equals(link.path("backUrl").asText())) {
+            throw new Discrepancy();
         }
-        notices.sort(Comparator.comparing(Notice::paidAt).thenComparing(Notice::transaction));
-        return new Status(clear && items.isEmpty(), List.copyOf(notices));
+        JsonNode items = link.path("transactions");
+        String state = link.path("status").asText();
+        if (!items.isArray() || !link.path("transactionCount").isIntegralNumber()
+                || link.path("transactionCount").asLong() != items.size()) {
+            throw new Discrepancy();
+        }
+        if (items.isEmpty() && !offersCodi(link.path("paymentMethods"))) {
+            throw new Discrepancy();
+        }
+        if (items.isEmpty() && ("PENDING".equals(state) || "PROCESSING".equals(state))) {
+            return new Status(false, List.of());
+        }
+        if (!"PAID".equals(state) || items.size() != 1 || !Long.valueOf(0).equals(cents(link.path("remainingAmount")))) {
+            throw new Discrepancy();
+        }
+        JsonNode item = items.get(0);
+        String transaction = item.path("transactionId").asText();
+        if (!AppConfig.ulid(transaction) || !matchesAmount(item, request.amountCents())
+                || !"CODI".equals(item.path("paymentMethod").asText())) {
+            throw new Discrepancy();
+        }
+        JsonNode detail = exchange("/transaction/" + transaction, null);
+        Instant paid = time(detail.path("datePaid"));
+        if (!settled(detail, request, transaction) || paid == null || !paid.equals(time(item.path("datePaid")))
+                || !receiverMatches(request, transaction)) {
+            throw new Discrepancy();
+        }
+        Notice verified = new Notice("pey_consulta", request.attempt() + ":" + transaction, request.reference(),
+                transaction, request.bankAccount(), request.amountCents(), paid, null);
+        return new Status(false, List.of(verified));
     }
 
-    private static boolean bankMatches(JsonNode items, Query request, String transaction, Long amount) {
-        if (!items.isArray()) {
-            return false;
-        }
-        for (JsonNode entry : items) {
-            if (transaction.equals(entry.path("id").asText())
-                    && request.reference().equals(entry.path("payableId").asText())
-                    && "API_CODI_QR".equals(entry.path("payableType").asText())
-                    && "PAID".equals(entry.path("status").asText()) && "CODI".equals(entry.path("paymentMethod").asText())
-                    && "MXN".equals(entry.path("currency").asText())
-                    && amount.equals(cents(entry.path("amount")))) {
-                return true;
+    private static boolean offersCodi(JsonNode methods) {
+        if (methods.isArray()) {
+            for (JsonNode method : methods) {
+                if ("CODI".equals(method.asText())) return true;
             }
         }
         return false;
+    }
+
+    private boolean receiverMatches(Query request, String transaction) {
+        String path = "/transaction/api-key";
+        for (int page = 0; page < 5; page++) {
+            JsonNode response = exchange(path, null);
+            JsonNode entries = response.path("items");
+            if (!entries.isArray()) {
+                return false;
+            }
+            for (JsonNode entry : entries) {
+                if (settled(entry, request, transaction)) {
+                    return true;
+                }
+            }
+            if (!response.hasNonNull("nextToken")) {
+                break;
+            }
+            String token = response.path("nextToken").asText();
+            if (token.isBlank() || token.length() > 2048) {
+                break;
+            }
+            path = "/transaction/api-key?nextToken=" + java.net.URLEncoder.encode(token, java.nio.charset.StandardCharsets.UTF_8);
+        }
+        return false;
+    }
+
+    private boolean bound(String keyId, String account) {
+        return config.peyApiKeyId().equals(keyId) && AppConfig.ulid(account)
+                && receiverBinding.equals(keyId + "/" + account);
+    }
+
+    private static boolean settled(JsonNode entry, Query request, String transaction) {
+        return transaction.equals(entry.path("id").asText()) && request.reference().equals(entry.path("payableId").asText())
+                && "PAYMENT_LINK".equals(entry.path("payableType").asText()) && "PAID".equals(entry.path("status").asText())
+                && "CODI".equals(entry.path("paymentMethod").asText()) && "MXN".equals(entry.path("currency").asText())
+                && matchesAmount(entry, request.amountCents());
+    }
+
+    private static boolean matchesAmount(JsonNode item, long amount) {
+        JsonNode parts = item.path("amountBreakdown");
+        Long fee = parts.has("fee") ? cents(parts.path("fee")) : Long.valueOf(0);
+        Long total = cents(item.path("amount"));
+        return Long.valueOf(amount).equals(cents(parts.path("base")))
+                && (!parts.has("tip") || Long.valueOf(0).equals(cents(parts.path("tip"))))
+                && fee != null && fee >= 0 && total != null && total >= amount && total - amount == fee;
     }
 
     private JsonNode exchange(String path, Map<String, Object> body) {
@@ -134,23 +187,22 @@ class PeyProvider implements PaymentProvider {
             }
             HttpResponse<byte[]> response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
             int status = response.statusCode();
-            if (status == 400 || status == 401 || status == 403 || status == 404 || status == 429) {
+            if (status == 401 || status == 403 || (body == null && status >= 300 && status < 500
+                    && status != 408 && status != 429)) {
                 throw new Rejected();
             }
-            if (status < 200 || status >= 300 || response.body().length > 32_768) {
+            if (status != 200 || response.body().length > 262_144) {
                 throw new Uncertain();
             }
-            return reader.readTree(response.body());
+            JsonNode parsed = reader.readTree(response.body());
+            if (parsed == null || !parsed.isObject()) throw new Uncertain();
+            return parsed;
         } catch (IOException | JacksonException failure) {
             throw new Uncertain();
         } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
             throw new Uncertain();
         }
-    }
-
-    static boolean qrId(String value) {
-        return value.matches("[A-Za-z0-9]{10}");
     }
 
     static Long cents(JsonNode node) {

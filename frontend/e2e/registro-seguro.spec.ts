@@ -1,7 +1,6 @@
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { execFileSync, spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -220,10 +219,6 @@ function evidence(bank: Bank) {
     + "FROM bank_receivers WHERE id='" + id(bank.id) + "' RETURNING id"))
 }
 
-function reference(bank: Bank) {
-  return sql("SELECT reference FROM bank_receivers WHERE id='" + id(bank.id) + "'")
-}
-
 async function decision(actor: Member, bank: Bank, action: string, evidenceId?: string, status = 204) {
   const body = { version: bank.version, action, evidenceId }
   await prove(actor, 'REVIEW', { target: bank.id, password, decision: body })
@@ -240,28 +235,6 @@ const issue = (api: APIRequestContext, orderId: string, type = 'ANTICIPO') =>
   checked<Pay>(api, paymentPath(orderId), { type }, 201, requestKey())
 const simulate = (api: APIRequestContext, payment: Pay) =>
   checked(api, '/api/public/' + payment.shareUrl.split('#')[1] + '/simular', undefined, 204)
-
-async function reserveDuringPromotion(owner: Member, orderId: string, receiver: Bank) {
-  const name = 'aparta-carrera-' + randomUUID().slice(0, 8)
-  const lock = spawn(psql, [database!, '-XAtq', '-v', 'ON_ERROR_STOP=1'],
-    { windowsHide: true, env: { ...process.env, PGAPPNAME: name }, stdio: ['pipe', 'ignore', 'inherit'] })
-  const closed = once(lock, 'close')
-  let reservation: Promise<Pay> | undefined
-  try {
-    lock.stdin.write("BEGIN;\nSELECT id FROM merchants WHERE id='" + owner.id + "' FOR NO KEY UPDATE;\n")
-    await expect.poll(() => sql("SELECT state FROM pg_stat_activity WHERE application_name='" + name + "'"))
-      .toBe('idle in transaction')
-    sql("UPDATE bank_receivers SET eligible_at=clock_timestamp()-interval '1 second' WHERE id='" + id(receiver.id) + "'")
-    reservation = issue(owner.api, orderId)
-    await expect.poll(() => Number(sql("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
-      + "AND wait_event_type='Lock' AND query LIKE '%FOR NO KEY UPDATE%'")), { timeout: 35_000 }).toBeGreaterThanOrEqual(2)
-  } finally {
-    lock.stdin.end('COMMIT;\n')
-    const [status] = await closed
-    expect(status).toBe(0)
-  }
-  return reservation!
-}
 
 test('CP01 / CP02 · reserva concurrente, reenvío, caducidad, intentos y consumo', async ({ browser }) => {
   test.setTimeout(75_000)
@@ -444,19 +417,18 @@ test('CP04 / CP06 / CP07 / CP09 · doble control, espera, receptor fijado y priv
     }
     expect((await reviewer.api.get('/api/dashboard')).status()).toBe(403)
     const purchase = await order(owner.api)
-    await checked(owner.api, paymentPath(purchase), { type: 'ANTICIPO' }, 409, requestKey())
+    await checked(owner.api, paymentPath(purchase), { type: 'ANTICIPO' }, 403, requestKey())
     const firstProposal = bankProposal()
     expect((await owner.api.post(bankRequests, { data: firstProposal })).status()).toBe(403)
     const first = await submit(owner, firstProposal)
     expect(first.providerActive).toBe(true)
-    await checked(owner.api, paymentPath(purchase), { type: 'ANTICIPO' }, 409, requestKey())
+    await checked(owner.api, paymentPath(purchase), { type: 'ANTICIPO' }, 403, requestKey())
     await decision(approver, first, 'APPROVE', undefined, 409)
     await decision(reviewer, first, 'VERIFY', randomUUID(), 409)
     await decision(reviewer, first, 'VERIFY', evidence(first))
     await decision(reviewer, first, 'APPROVE', undefined, 409)
     await decision(approver, first, 'APPROVE')
     expect((await profile(owner.api)).bank.active?.id).toBe(first.id)
-    const old = await issue(owner.api, purchase)
 
     const withdrawn = await submit(owner, bankProposal('9992'))
     await decision(reviewer, withdrawn, 'VERIFY', evidence(withdrawn))
@@ -473,23 +445,12 @@ test('CP04 / CP06 / CP07 / CP09 · doble control, espera, receptor fijado y priv
     expect(waiting.active?.id).toBe(first.id)
     expect(waiting.candidate?.state).toBe('WAITING')
     expect(Date.parse(waiting.candidate!.eligibleAt!) - Date.now()).toBeGreaterThan(23 * 60 * 60 * 1000)
-    const race = await reserveDuringPromotion(owner, await order(owner.api), next)
+    sql("UPDATE bank_receivers SET eligible_at=now()-interval '1 second' WHERE id='" + id(next.id) + "'")
     await expect.poll(async () => (await profile(owner.api)).bank.active?.id, { timeout: 40_000 }).toBe(next.id)
-    const later = await issue(owner.api, await order(owner.api))
-    await simulate(owner.api, old)
-    await simulate(owner.api, old)
-    const balance = await issue(owner.api, purchase, 'SALDO')
-    await simulate(owner.api, balance)
-    expect((await (await owner.api.get('/api/orders/' + purchase)).json()).order).toMatchObject({
-      totalCents: 92500, balanceCents: 0, confirmedCents: 92500, status: 'LIQUIDADO',
-    })
-    const snapshot = (payment: Pay) => sql("SELECT bank_account FROM payment_attempts WHERE id='" + id(payment.id) + "'")
-    expect(snapshot(old)).toBe(reference(first))
-    expect(snapshot(later)).toBe(reference(next))
-    expect([reference(first), reference(next)]).toContain(snapshot(race))
+    await checked(owner.api, paymentPath(purchase), { type: 'ANTICIPO' }, 403, requestKey())
+    expect(sql("SELECT count(*) FROM payment_attempts WHERE order_id='" + purchase + "'")).toBe('0')
     expect(sql("SELECT count(*) FROM bank_receivers WHERE merchant_id='" + owner.id + "' AND state='ACTIVE'")).toBe('1')
     expect(sql("SELECT state FROM bank_receivers WHERE id='" + id(withdrawn.id) + "'")).toBe('CANCELLED')
-    expect(sql("SELECT count(*) FROM payment_credits WHERE attempt_id IN ('" + id(old.id) + "','" + id(balance.id) + "')")).toBe('2')
     expect((await owner.api.get(mailOrigin + '/api/v1/messages')).status()).toBe(401)
     expect((await owner.api.get('/api/test/accounts/inbox/' + encodeURIComponent(owner.email))).status()).toBe(404)
     await owner.page.goto('/cuenta')
@@ -518,13 +479,12 @@ test('CP04 / CP06 / CP07 / CP09 · doble control, espera, receptor fijado y priv
     expect((await owner.api.get(account)).status()).toBe(401)
     await login(owner, owner.username)
     expect((await profile(owner.api)).bank).toMatchObject({ active: null, replacing: true })
-    await checked(owner.api, paymentPath(await order(owner.api)), { type: 'ANTICIPO' }, 409, requestKey())
+    await checked(owner.api, paymentPath(await order(owner.api)), { type: 'ANTICIPO' }, 403, requestKey())
     sql("UPDATE account_profiles SET bank_block_until=clock_timestamp()-interval '1 second' WHERE merchant_id='" + owner.id + "'")
     const afterPause = await submit(owner, bankProposal('9994'))
     await decision(reviewer, afterPause, 'VERIFY', evidence(afterPause))
     await decision(approver, afterPause, 'APPROVE')
     expect((await profile(owner.api)).bank.candidate?.state).toBe('WAITING')
-    expect(snapshot(old)).toBe(reference(first))
   } finally {
     await Promise.all([owner.context.close(), reviewer.context.close(), approver.context.close(), support.context.close()])
   }
@@ -614,8 +574,8 @@ test('CP12 · conserva V1 y SELF al recrear Docker con las banderas apagadas y e
     await passwordStep(legacy.api, legacyUser, legacyPassword, 204)
     const existing = sql("SELECT md5(string_agg(id::text,',' ORDER BY id)) FROM orders WHERE merchant_id=(SELECT id FROM merchants WHERE login='mariana')")
     expect(existing).toMatch(/^[a-f0-9]{32}$/)
-    const pending = await order(owner.api)
-    const advance = await issue(owner.api, pending)
+    const pending = await order(legacy.api)
+    const advance = await issue(legacy.api, pending)
     await simulate(owner.api, advance)
     const summary = () => sql("SELECT md5(concat_ws(':',"
       + "(SELECT string_agg(id::text||origin||enabled::text||coalesce(bank_account,''),',' ORDER BY id) FROM merchants),"
@@ -637,8 +597,8 @@ test('CP12 · conserva V1 y SELF al recrear Docker con las banderas apagadas y e
       expect((await legacy.api.get('/api/dashboard')).status()).toBe(200)
       expect((await legacy.api.get('/p')).status()).toBe(200)
     }
-    await simulate(owner.api, await issue(owner.api, pending, 'SALDO'))
-    expect((await (await owner.api.get('/api/orders/' + pending)).json()).order).toMatchObject({
+    await simulate(owner.api, await issue(legacy.api, pending, 'SALDO'))
+    expect((await (await legacy.api.get('/api/orders/' + pending)).json()).order).toMatchObject({
       totalCents: 92500, confirmedCents: 92500, balanceCents: 0, status: 'LIQUIDADO',
     })
   } finally {

@@ -12,7 +12,10 @@ class SessionApi {
     private final AppConfig config;
     private final AccountSettings accounts;
 
-    SessionApi(Merchants merchants, AppConfig config, AccountSettings accounts) {
+    private final IssuancePolicy issuance;
+
+    SessionApi(Merchants merchants, AppConfig config, AccountSettings accounts, IssuancePolicy issuance) {
+        this.issuance = issuance;
         this.merchants = merchants;
         this.config = config;
         this.accounts = accounts;
@@ -30,7 +33,7 @@ class SessionApi {
         return new Session(actor.name(),
                 principal instanceof org.springframework.security.core.Authentication authentication
                         && authentication.getPrincipal() instanceof AccountAccess.Owner,
-                !accounts.cloud() && actor.bankAccount() != null);
+                issuance.canIssue(actor));
     }
 
     @GetMapping("/api/auth/csrf")

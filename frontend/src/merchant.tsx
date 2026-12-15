@@ -62,15 +62,14 @@ export function MerchantApp() {
       <main className="content" id="main" tabIndex={-1}>
         {settings.data?.mode === 'local' && <ModeNotice />}
         {session.data.registered && !session.data.canCharge && <p role="status" className="mode-notice">
-          {settings.data?.mode === 'disabled' ? 'Puedes preparar pedidos. Los cobros están desactivados.'
-            : 'Puedes preparar pedidos. Para generar cobros, vincula un receptor vigente.'} <Link to="/cuenta">Mi cuenta</Link>
+          Puedes preparar y consultar tus pedidos. La emisión está reservada a comercios autorizados. <Link to="/cuenta">Mi cuenta</Link>
         </p>}
         {logoutError != null && <Feedback error={logoutError} />}
         <Routes>
           <Route index element={<Overview />} />
           <Route path="/historial" element={<OrdersHistory />} />
           <Route path="/nuevo" element={<NewOrder />} />
-          <Route path="/pedidos/:id" element={<OrderDetail mode={settings.data?.mode} />} />
+          <Route path="/pedidos/:id" element={<OrderDetail canCharge={session.data.canCharge === true} mode={settings.data?.mode} />} />
           <Route path="*" element={<><Heading title="Página no disponible" /><Link to="/" className="button outline">Volver al panel</Link></>} />
         </Routes>
       </main>

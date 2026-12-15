@@ -77,7 +77,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export APARTA_MODE=local
+          export APARTA_MODE=local APARTA_PAYMENTS_ISSUANCE_ENABLED=true
           export DATABASE_URL="$APARTA_TEST_DB_URL" DATABASE_USER="$APARTA_TEST_DB_USER"
           export SESSION_SECRET="$(openssl rand -base64 32)"
           export APARTA_TEST_PASSWORD="$(openssl rand -base64 24)"

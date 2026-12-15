@@ -10,7 +10,7 @@ Inicia Docker Desktop con contenedores Linux. En la terminal de Visual Studio Co
 .\infra\Iniciar-local.ps1
 ~~~
 
-Abre [APARTA local](http://127.0.0.1:8080). Los usuarios sintéticos son mariana y alex. El script crea las contraseñas en el archivo .env local si aún no existe. El cliente verá la opción **Simular pago**. Compose conserva los pedidos en un volumen al detener la aplicación con `docker compose down`.
+Abre [APARTA local](http://127.0.0.1:8080). Los usuarios sintéticos son mariana y alex. El script crea las contraseñas en el archivo .env local si aún no existe. Para ensayar cobros sintéticos de un CONFIG, define `APARTA_PAYMENTS_ISSUANCE_ENABLED=true` en el entorno local antes de iniciar. El cliente verá la opción **Simular pago**. Compose conserva los pedidos en un volumen al detener la aplicación con `docker compose down`.
 
 Para mostrar **Crear cuenta** en la portada local, ejecuta una vez estos comandos con Docker Desktop abierto. Los siguientes arranques conservan la configuración del registro. [Manual del piloto de registro seguro](docs/07_Registro_Seguro_rc2.md).
 
@@ -42,6 +42,6 @@ El JAR queda en backend/target. Para Playwright, inicia el JAR en modo local, su
 - [Informe de pruebas y trazabilidad](docs/05_Informe_de_pruebas_y_trazabilidad.docx)
 - [Control de liberación y operación](docs/06_Control_de_liberacion_y_operacion.docx)
 
-## Integración CoDi
+## Piloto HTTPS con pey y Resend
 
-El modo pey usa el QR de importe fijo con una cuenta receptora explícita. Las notificaciones firmadas o una conciliación oficial acreditan el pago. El modo predeterminado es disabled. El entorno local únicamente confirma pagos sintéticos. El uso real requiere habilitación de la cuenta, revisión de condiciones y la prueba productiva autorizada descrita en el informe.
+El piloto usa una base nueva en modo `pey` y arranca con la emisión apagada. SELF conserva su registro, passkey y pedidos. El CONFIG autorizado puede compartir el enlace público de APARTA para un anticipo o saldo cuando se habilita la emisión. La página pública abre el checkout después de verificar el Link de Pago. La acreditación requiere evidencia de pey y continúa durante la pausa. [Configuración, operación, riesgos y trazabilidad de la SPEC 11](docs/11_Piloto_links.md).

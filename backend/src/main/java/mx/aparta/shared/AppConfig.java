@@ -37,7 +37,12 @@ public record AppConfig(String mode, String baseUrl, String sessionSecret, boole
                     || peyMinCents < 1 || peyMaxCents < peyMinCents || peyMaxCents > 100_000_000) {
                 throw new IllegalArgumentException("Configuración incompleta para habilitar pey");
             }
-            requireKey(webhookSecret.substring(6), "WEBHOOK_SECRET");
+            String signingKey = webhookSecret.substring(6);
+            requireKey(signingKey, "WEBHOOK_SECRET");
+            if (java.security.MessageDigest.isEqual(Base64.getDecoder().decode(signingKey),
+                    Base64.getDecoder().decode(sessionSecret))) {
+                throw new IllegalArgumentException("WEBHOOK_SECRET y SESSION_SECRET requieren llaves distintas");
+            }
         }
     }
 
