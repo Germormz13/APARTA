@@ -115,7 +115,19 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:8080/actuator/health
-          npm --prefix frontend run test:e2e
+          npm --prefix frontend run test:e2e -- aparta.spec.ts registro-seguro.spec.ts
+      - name: Registro HTTPS con correo simulado
+        shell: bash
+        env:
+          APARTA_CLOUD_E2E: 'true'
+          APARTA_CLOUD_E2E_DB: jdbc:postgresql://127.0.0.1:5432/aparta_cloud_e2e
+          APARTA_CLOUD_E2E_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -U aparta -d aparta_ci -v ON_ERROR_STOP=1 -c 'CREATE DATABASE aparta_cloud_e2e'
+          bash backend/mvnw -f backend/pom.xml -B -ntp dependency:build-classpath \
+            -DincludeScope=test -Dmdep.outputFile=target/cloud-e2e-classpath.txt
+          npm --prefix frontend run test:e2e -- registro-cloud.spec.ts
       - name: Evidencia y artefacto revisable
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

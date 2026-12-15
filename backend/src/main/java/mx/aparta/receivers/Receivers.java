@@ -362,11 +362,11 @@ public class Receivers {
         return jdbc.sql(SELECT + " WHERE id=:id").param("id", id).query(Receivers::map).optional().orElseThrow(ApiProblem::missing);
     }
 
-    private static Proposal validate(Request request) {
+    private Proposal validate(Request request) {
         if (request == null) {
             throw ApiProblem.invalid("Indica los datos de la propuesta.");
         }
-        AccountIdentity.requireNotice(request.notice(), request.consent());
+        settings.requireNotice(request.notice(), request.consent());
         String alias = AccountCrypto.label(request.alias(), 80, "Escribe un alias de cuenta válido.");
         String holder = AccountCrypto.label(request.holder(), 120, "Escribe el titular sintético.");
         if (!"PERSON".equals(request.entity()) && !"BUSINESS".equals(request.entity())) {

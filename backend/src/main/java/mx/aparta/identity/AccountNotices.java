@@ -1,6 +1,8 @@
 package mx.aparta.identity;
 
+import java.nio.BufferUnderflowException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -8,9 +10,6 @@ import mx.aparta.shared.ApiProblem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.mail.MailException;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -18,44 +17,43 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class AccountNotices {
     private static final Logger LOG = LoggerFactory.getLogger(AccountNotices.class);
-    private record Pending(UUID id, UUID flow, String purpose, String recipient, String code, int attempts) {}
+    private record Pending(UUID id, UUID flow, String purpose, String recipient, String code, int attempts,
+                           OffsetDateTime expires) {}
 
     private final AccountSettings settings;
     private final AccountCrypto crypto;
     private final JdbcClient jdbc;
     private final Clock clock;
     private final TransactionTemplate transaction;
-    private final JavaMailSenderImpl sender;
+    private final AccountMailSender sender;
 
     AccountNotices(AccountSettings settings, AccountCrypto crypto, JdbcClient jdbc, Clock clock,
-                   TransactionTemplate transaction) {
+                   TransactionTemplate transaction, AccountMailSender sender) {
         this.settings = settings;
         this.crypto = crypto;
         this.jdbc = jdbc;
         this.clock = clock;
         this.transaction = transaction;
-        this.sender = new JavaMailSenderImpl();
-        sender.setHost(settings.mailHost());
-        sender.setPort(settings.mailPort());
-        sender.getJavaMailProperties().setProperty("mail.smtp.connectiontimeout", "2000");
-        sender.getJavaMailProperties().setProperty("mail.smtp.timeout", "2000");
-        sender.getJavaMailProperties().setProperty("mail.smtp.writetimeout", "2000");
+        this.sender = sender;
+    }
+
+    public void deliver(String recipient, UUID flow, String purpose) {
+        deliver(recipient, flow, purpose, null, now().plusHours(24));
     }
 
     // The caller's transaction commits this message together with its state transition.
-    public void deliver(String recipient, UUID flow, String purpose, String code) {
-        if (!settings.capture()) {
+    void deliver(String recipient, UUID flow, String purpose, String code, OffsetDateTime expires) {
+        if (!settings.mailAvailable()) {
             throw ApiProblem.unavailable();
         }
         UUID id = UUID.randomUUID();
-        OffsetDateTime now = now();
         jdbc.sql("""
                 INSERT INTO account_outbox(id,flow_id,purpose,recipient_ciphertext,code_ciphertext,next_attempt_at,expires_at)
                 VALUES (:id,:flow,:purpose,:recipient,:code,:now,:expires)
                 """).param("id", id).param("flow", flow).param("purpose", purpose)
                 .param("recipient", crypto.protect(id, "outbox-recipient", AccountCrypto.email(recipient)))
                 .param("code", code == null ? null : crypto.protect(id, "outbox-code", code))
-                .param("now", now).param("expires", code == null ? now.plusHours(24) : now.plusMinutes(10)).update();
+                .param("now", now()).param("expires", expires).update();
     }
 
     void discard(UUID flow, String purpose) {
@@ -67,10 +65,10 @@ public class AccountNotices {
 
     @Scheduled(fixedDelay = 750, initialDelay = 750)
     void dispatch() {
-        if (!settings.capture()) {
+        if (!settings.mailAvailable()) {
             return;
         }
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 10 && !Thread.currentThread().isInterrupted(); i++) {
             if (!Boolean.TRUE.equals(transaction.execute(status -> deliverNext()))) {
                 return;
             }
@@ -80,39 +78,76 @@ public class AccountNotices {
     private boolean deliverNext() {
         OffsetDateTime now = now();
         Pending job = jdbc.sql("""
-                SELECT id,flow_id,purpose,recipient_ciphertext,code_ciphertext,attempts FROM account_outbox
+                SELECT id,flow_id,purpose,recipient_ciphertext,code_ciphertext,attempts,expires_at FROM account_outbox
                 WHERE status='PENDING' AND next_attempt_at<=:now AND expires_at>:now
+                    AND (:registration OR purpose<>'SIGNUP')
                 ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
-                """).param("now", now).query((row, index) -> new Pending(row.getObject(1, UUID.class),
-                        row.getObject(2, UUID.class), row.getString(3), row.getString(4), row.getString(5), row.getInt(6)))
+                """).param("now", now).param("registration", settings.registration())
+                .query((row, index) -> new Pending(row.getObject(1, UUID.class),
+                        row.getObject(2, UUID.class), row.getString(3), row.getString(4), row.getString(5), row.getInt(6),
+                        row.getObject(7, OffsetDateTime.class)))
                 .optional().orElse(null);
         if (job == null) {
             return false;
         }
+        if (!job.expires().isAfter(now())) {
+            discard(job.id());
+            return true;
+        }
+        AccountMailSender.Message message;
         try {
-            SimpleMailMessage message = new SimpleMailMessage();
-            message.setFrom("avisos@aparta.test");
-            message.setTo(crypto.reveal(job.id(), "outbox-recipient", job.recipient()));
-            message.setSubject("APARTA | " + job.purpose());
-            String body = "Trámite " + job.flow() + "\nReferencia de entrega " + job.id() + "\n";
-            if (job.code() != null) {
-                body += "Código " + crypto.reveal(job.id(), "outbox-code", job.code()) + "\nVence en 10 minutos.\n";
-            }
-            message.setText(body + "\nEntorno sintético de APARTA.");
-            sender.send(message);
-            complete(job.id(), "DELIVERED");
-        } catch (MailException failure) {
-            int attempted = job.attempts() + 1;
-            if (attempted >= 5) {
-                complete(job.id(), "FAILED");
-            } else {
-                jdbc.sql("UPDATE account_outbox SET attempts=:number,next_attempt_at=:next WHERE id=:id")
-                        .param("id", job.id()).param("number", attempted)
-                        .param("next", now.plusSeconds(10L << (attempted - 1))).update();
-            }
-            LOG.warn("event=account_notice_retry outbox_id={} attempt={}", job.id(), attempted);
+            message = message(job);
+        } catch (IllegalArgumentException | IllegalStateException | BufferUnderflowException ignored) {
+            complete(job.id(), "FAILED");
+            logFailure(job, "INVALID_PAYLOAD");
+            return true;
+        }
+        var result = sender.send(message);
+        switch (result.outcome()) {
+            case ACCEPTED -> complete(job.id(), "DELIVERED");
+            case FAILED -> complete(job.id(), "FAILED");
+            case RETRY -> retry(job, result.retryAfter());
+        }
+        if (result.outcome() != AccountMailSender.Outcome.ACCEPTED) {
+            logFailure(job, result.outcome().name());
         }
         return true;
+    }
+
+    private AccountMailSender.Message message(Pending job) {
+        String body = "Trámite " + job.flow() + "\nReferencia de entrega " + job.id() + "\n";
+        if (job.code() != null) {
+            body += "Código " + crypto.reveal(job.id(), "outbox-code", job.code()) + "\nVence en 10 minutos.\n";
+        }
+        String footer = settings.capture() ? "Entorno sintético de APARTA." : "Si no solicitaste este trámite, ignora el mensaje.";
+        return new AccountMailSender.Message(job.id(), crypto.reveal(job.id(), "outbox-recipient", job.recipient()),
+                "APARTA | " + job.purpose(), body + "\n" + footer);
+    }
+
+    private void retry(Pending job, Duration retryAfter) {
+        int attempts = job.attempts() + 1;
+        if (attempts >= 5) {
+            complete(job.id(), "FAILED");
+            return;
+        }
+        Duration backoff = Duration.ofSeconds(10L << (attempts - 1));
+        Duration delay = retryAfter.compareTo(backoff) > 0 ? retryAfter : backoff;
+        OffsetDateTime now = now();
+        if (delay.compareTo(Duration.between(now, job.expires())) >= 0) {
+            complete(job.id(), "EXPIRED");
+            return;
+        }
+        jdbc.sql("UPDATE account_outbox SET attempts=:number,next_attempt_at=:next WHERE id=:id")
+                .param("id", job.id()).param("number", attempts).param("next", now.plus(delay)).update();
+    }
+
+    private void discard(UUID id) {
+        jdbc.sql("UPDATE account_outbox SET status='EXPIRED',recipient_ciphertext=NULL,code_ciphertext=NULL WHERE id=:id")
+                .param("id", id).update();
+    }
+
+    private static void logFailure(Pending job, String category) {
+        LOG.warn("event=account_notice_failure outbox_id={} attempt={} category={}", job.id(), job.attempts() + 1, category);
     }
 
     private void complete(UUID id, String state) {

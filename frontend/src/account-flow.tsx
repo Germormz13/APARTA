@@ -88,6 +88,16 @@ export function AccountPage({ title, children, config }: { title: string; childr
   </main>
 }
 
+export function accountPath(path: string, config?: Config) {
+  return config?.accountCapture && config.accountOrigin ? config.accountOrigin + path : path
+}
+
+export function AccountOriginNotice({ config, path }: { config: Config; path: string }) {
+  return config.accountCapture
+    ? <a className="button primary" href={accountPath(path, config)}>Continuar en localhost</a>
+    : <p role="status">Abre APARTA en {config.accountOrigin} para usar tu passkey.</p>
+}
+
 export function StepTitle({ children }: { children: ReactNode }) {
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => { title.current?.focus() }, [])
@@ -163,18 +173,23 @@ export function RecoveryCodes({ codes, next, label, children }: {
   </section>
 }
 
-export function Consent({ version, bank = false }: { version: string; bank?: boolean }) {
+export function Consent({ version, bank = false, config }: { version: string; bank?: boolean; config?: Config }) {
   const id = bank ? 'bank-consent' : 'account-consent'
+  const cloud = !bank && config && !config.accountCapture
   return <div className="account-consent">
     <details id={id + '-notice'}>
-      <summary>Aviso del entorno de pruebas ({version})</summary>
-      <p>APARTA utiliza datos ficticios para verificar el acceso{bank ? ' y probar la autorización de un receptor' : ''}.
-        Usa datos sintéticos. El correo de prueba se protege y queda disponible solo en el buzón autorizado.</p>
+      <summary>{cloud ? 'Aviso de privacidad' : 'Aviso del entorno de pruebas'} ({version})</summary>
+      {cloud ? <p>APARTA usa tu correo para verificar tu cuenta, recuperar el acceso y enviarte avisos de seguridad.
+        Resend procesa los mensajes. Consulta el <a href={config.privacyUrl}>aviso de privacidad</a> para conocer
+        el canal de contacto y revisa los <a href={config.termsUrl}>términos de uso</a>.</p>
+        : <p>APARTA utiliza datos ficticios para verificar el acceso{bank ? ' y probar la autorización de un receptor' : ''}.
+          Usa datos sintéticos. El correo de prueba se protege y queda disponible solo en el buzón autorizado.</p>}
       {bank && <p>La CLABE sintética se usa al confirmar la propuesta. El historial conserva una máscara y la referencia del caso.</p>}
     </details>
     <label className="account-check" htmlFor={id}>
       <input id={id} name="consent" type="checkbox" required aria-describedby={id + '-notice'} />
-      <span>{bank ? 'Autorizo tratar los datos bancarios de prueba para verificar este receptor.' : 'Acepto el aviso de privacidad del entorno de pruebas.'}</span>
+      <span>{bank ? 'Autorizo tratar los datos bancarios de prueba para verificar este receptor.'
+        : cloud ? 'Acepto el aviso de privacidad.' : 'Acepto el aviso de privacidad del entorno de pruebas.'}</span>
     </label>
   </div>
 }
@@ -186,11 +201,13 @@ export function Registration() {
   const [current, setCurrent] = useState<string>()
   const [codes, setCodes] = useState<string[]>([])
   const action = useAction()
+  const submission = useRef<{ payload: string; key: string }>(null)
   const flow = current ?? resume.data?.flow
   const stage = step ?? (resume.data ? resume.data.verified ? 'password' : 'mail' : 'signup')
   function cancel() {
     void action.run(async () => {
       await write('/api/registration/cancel')
+      submission.current = null
       setCurrent(undefined)
       setStep('signup')
     })
@@ -199,20 +216,22 @@ export function Registration() {
     {error != null ? <Feedback error={error} /> : !config ? <Loading /> : !config.registration ?
       <p role="status">El registro está pausado.</p> : config.accountOrigin !== window.location.origin ?
         <div className="account-card">
-          <p>Abre el registro en localhost para configurar tu llave de acceso.</p>
-          <a className="button primary" href={config.accountOrigin + '/registro'}>Continuar en localhost</a>
+          <AccountOriginNotice config={config} path="/registro" />
         </div> : <>
       {action.error}
       {stage === 'signup' && <form className="form account-card" onSubmit={event => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
         void action.run(async () => {
-          const result = await write<{ flow: string }>('/api/registration', {
+          const input = {
             username: text(form, 'username'), name: text(form, 'name'), email: text(form, 'email'), notice: config.accountNotice,
             consent: form.has('consent'),
-          }, crypto.randomUUID())
+          }
+          const payload = JSON.stringify(input)
+          if (submission.current?.payload !== payload) submission.current = { payload, key: crypto.randomUUID() }
+          const result = await write<{ flow: string; verified: boolean }>('/api/registration', input, submission.current.key)
           setCurrent(result.flow)
-          setStep('mail')
+          setStep(result.verified ? 'password' : 'mail')
         })
       }}>
         <h2>Paso 1 de 3 · Tus datos</h2>
@@ -221,15 +240,16 @@ export function Registration() {
         <label htmlFor="registration-name">Nombre comercial</label>
         <input id="registration-name" name="name" autoComplete="organization" maxLength={120} required />
         <label htmlFor="registration-email">Correo electrónico</label>
-        <input id="registration-email" type="email" name="email" autoComplete="off" maxLength={254} required
+        <input id="registration-email" type="email" name="email" autoComplete={config.accountCapture ? 'off' : 'email'} maxLength={254} required
           aria-describedby="email-hint" />
-        <small id="email-hint">En este piloto usa un correo ficticio.</small>
-        <Consent version={config.accountNotice ?? ''} />
+        <small id="email-hint">{config.accountCapture ? 'En este piloto usa un correo ficticio.' : 'Usa un correo al que tengas acceso.'}</small>
+        <Consent version={config.accountNotice ?? ''} config={config} />
         <button className="button primary" disabled={action.busy}>Continuar al correo</button>
       </form>}
       {stage === 'mail' && <div className="account-card">
         <StepTitle>Paso 2 de 3 · Verifica tu correo</StepTitle>
-        <p role="status">Si procede, recibirás un código. Consulta el buzón de pruebas.</p>
+        <p role="status">{config.accountCapture ? 'Si procede, recibirás un código. Consulta el buzón de pruebas.'
+          : 'Si la solicitud es válida, recibirás un código en tu correo.'}</p>
         <CodeForm purpose="SIGNUP" target={flow} label="Código de correo" verified={() => setStep('password')} />
         <button className="button outline" disabled={action.busy} onClick={cancel}>Corregir correo</button>
       </div>}
@@ -262,7 +282,7 @@ export function SecureLogin() {
   return <AccountPage title="Acceso con passkey" config={config}>
     {action.error}
     {config?.accountOrigin && config.accountOrigin !== window.location.origin ?
-      <a href={config.accountOrigin + '/acceso-seguro'}>Continúa en localhost para usar tu passkey</a>
+      <AccountOriginNotice config={config} path="/acceso-seguro" />
       : ready ? <section className="account-card">
       <StepTitle>Verifica con tu dispositivo</StepTitle>
       <div className="button-row">
@@ -286,7 +306,7 @@ export function SecureLogin() {
       <PassInput />
       <button className="button primary" disabled={action.busy}>Continuar con passkey</button>
     </form>}
-    <Link to="/recuperar">Recuperar acceso</Link>
+    <a href={accountPath('/recuperar', config)}>Recuperar acceso</a>
   </AccountPage>
 }
 
@@ -298,6 +318,11 @@ export function RecoverAccount() {
   const [stage, setStage] = useState<'mail' | 'identity' | 'complete' | 'done'>('mail')
   const [codes, setCodes] = useState<string[]>([])
   const action = useAction()
+  if (config?.accountOrigin && config.accountOrigin !== window.location.origin) {
+    return <AccountPage title="Recuperar acceso" config={config}>
+      <AccountOriginNotice config={config} path="/recuperar" />
+    </AccountPage>
+  }
   return <AccountPage title="Recuperar acceso" config={config}>
     {action.error}
     {!flow ? <form className="form account-card" onSubmit={event => {
@@ -359,7 +384,9 @@ export function RecoverAccount() {
           })}>Crear passkey nueva</button>}
         </section> : codes.length ? <RecoveryCodes codes={codes} next="/acceso-seguro" label="Volver a iniciar sesión" />
           : <section className="account-card"><StepTitle>Acceso recuperado</StepTitle>
-            <p role="status">Se cerraron las sesiones. El destino de cobro se mantiene y los cambios bancarios quedan en espera durante 48 horas.</p>
+            <p role="status">{config?.accountCapture
+              ? 'Se cerraron las sesiones. El destino de cobro se mantiene y los cambios bancarios quedan en espera durante 48 horas.'
+              : 'Se cerraron las sesiones. Vuelve a iniciar sesión con tu nueva contraseña.'}</p>
             <Link className="button primary" to="/acceso-seguro">Volver a iniciar sesión</Link>
           </section>}
   </AccountPage>

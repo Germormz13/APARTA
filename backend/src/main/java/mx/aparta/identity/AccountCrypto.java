@@ -50,7 +50,7 @@ public final class AccountCrypto {
         String atom = "[A-Za-z0-9!#$%&'*+/=?^_\\x60{|}~-]+";
         if (normalized.length() > 254 || normalized.indexOf('@') > 64
                 || !normalized.matches(atom + "(?:\\." + atom + ")*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}")) {
-            throw ApiProblem.invalid("Escribe un correo válido. Para probar el piloto usa un correo ficticio.");
+            throw ApiProblem.invalid("Escribe un correo válido.");
         }
         return normalized.toLowerCase(Locale.ROOT);
     }

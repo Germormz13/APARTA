@@ -4,8 +4,8 @@ export type PaymentStatus = 'CREANDO' | 'PENDIENTE' | 'INCIERTO' | 'CONFIRMADO' 
 export type Session = { name: string; registered?: boolean; canCharge?: boolean }
 export type Config = {
   mode: string; privacyUrl: string; termsUrl: string
-  registration?: boolean; secureAccounts?: boolean; bankOnboarding?: boolean; bankChanges?: boolean
-  accountNotice?: string; accountOrigin?: string
+  registration: boolean; secureAccounts: boolean; bankOnboarding: boolean; bankChanges: boolean
+  accountNotice: string | null; accountOrigin: string | null; accountCapture: boolean
 }
 
 export type OrderRow = {

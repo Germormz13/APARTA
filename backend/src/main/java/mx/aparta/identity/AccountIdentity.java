@@ -49,7 +49,7 @@ public class AccountIdentity {
         String user = AccountCrypto.username(login);
         String label = AccountCrypto.label(name, 120, "Escribe un nombre comercial válido.");
         String contact = AccountCrypto.email(email);
-        requireNotice(notice, consent);
+        settings.requireNotice(notice, consent);
         UUID id = UUID.randomUUID();
         OffsetDateTime now = proofs.now();
         String emailKey = crypto.digest("email-index", contact);
@@ -83,7 +83,11 @@ public class AccountIdentity {
     Destination signupContact(UUID id) {
         settings.requireRegistration();
         Signup signup = signup(id, false);
-        return signup == null ? null : new Destination(id, Purpose.SIGNUP, crypto.reveal(id, "email", signup.email()));
+        if (signup == null) {
+            return null;
+        }
+        settings.requireNotice(signup.notice(), true);
+        return new Destination(id, Purpose.SIGNUP, crypto.reveal(id, "email", signup.email()));
     }
 
     @Transactional
@@ -101,8 +105,11 @@ public class AccountIdentity {
     public boolean verifySignup(UUID id, String code) {
         settings.requireRegistration();
         Signup signup = signup(id, true);
-        if (signup == null || signup.verified() != null
-                || !proofs.verify(new Destination(id, Purpose.SIGNUP, crypto.reveal(id, "email", signup.email())), code)) {
+        if (signup == null || signup.verified() != null) {
+            return false;
+        }
+        settings.requireNotice(signup.notice(), true);
+        if (!proofs.verify(new Destination(id, Purpose.SIGNUP, crypto.reveal(id, "email", signup.email())), code)) {
             return false;
         }
         jdbc.sql("UPDATE account_signups SET email_verified_at=:now WHERE id=:id")
@@ -117,6 +124,7 @@ public class AccountIdentity {
         if (signup == null || signup.verified() == null) {
             throw ApiProblem.conflict("Confirma el correo antes de crear tu passkey.");
         }
+        settings.requireNotice(signup.notice(), true);
         return signup;
     }
 
@@ -127,6 +135,7 @@ public class AccountIdentity {
         if (signup == null || signup.verified() == null) {
             throw ApiProblem.conflict("Completa la verificación del correo.");
         }
+        settings.requireNotice(signup.notice(), true);
         try {
             jdbc.sql("""
                     INSERT INTO merchants (id,login,display_name,password_hash,enabled,origin)
@@ -251,13 +260,7 @@ public class AccountIdentity {
     }
 
     public void notice(Identity identity, UUID caseId, String purpose) {
-        notices.deliver(contact(identity), caseId, purpose, null);
-    }
-
-    public static void requireNotice(String version, boolean accepted) {
-        if (!accepted || !AccountSettings.NOTICE.equals(version)) {
-            throw ApiProblem.invalid("Acepta el aviso vigente para continuar.");
-        }
+        notices.deliver(contact(identity), caseId, purpose);
     }
 
     private Signup signup(UUID id, boolean lock) {

@@ -12,15 +12,17 @@ public record AppConfig(String mode, String baseUrl, String sessionSecret, boole
                         String peyApiCredential, String peyApiKeyId, String webhookSecret,
                         long peyMinCents, long peyMaxCents, int paySeconds) {
     public AppConfig {
-        URI origin = URI.create(baseUrl);
+        URI origin = baseUri(baseUrl);
         boolean localHost = Set.of("127.0.0.1", "localhost", "[::1]").contains(
                 origin.getHost() == null ? "" : origin.getHost());
-        if (!Set.of("local", "pey", "disabled").contains(mode) || origin.getHost() == null
-                || !Set.of("http", "https").contains(origin.getScheme())
+        if (!Set.of("local", "pey", "disabled").contains(mode)) {
+            throw new IllegalArgumentException("APARTA_MODE inválido");
+        }
+        if (origin.getHost() == null || !Set.of("http", "https").contains(origin.getScheme())
                 || origin.getUserInfo() != null || origin.getRawQuery() != null || origin.getFragment() != null
                 || !Set.of("", "/").contains(origin.getPath())
                 || ("local".equals(mode) && !localHost)) {
-            throw new IllegalArgumentException("Configuración de modo u origen inválida");
+            throw new IllegalArgumentException("APP_BASE_URL inválido");
         }
         if (paySeconds < 360 || paySeconds > 3600) {
             throw new IllegalArgumentException("APARTA_PAY_SECONDS debe estar entre 360 y 3600");
@@ -45,6 +47,14 @@ public record AppConfig(String mode, String baseUrl, String sessionSecret, boole
 
     public static boolean ulid(String value) {
         return value != null && value.matches("[0-7][0-9A-HJKMNP-TV-Z]{25}");
+    }
+
+    private static URI baseUri(String value) {
+        try {
+            return URI.create(value);
+        } catch (IllegalArgumentException ignored) {
+            throw new IllegalArgumentException("APP_BASE_URL inválido");
+        }
     }
 
     private static boolean https(String value) {

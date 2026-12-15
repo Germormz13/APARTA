@@ -198,7 +198,7 @@ class AccountChanges {
                 UPDATE account_profiles SET email_ciphertext=:cipher,email_key=:key,email_verified_at=:now WHERE merchant_id=:id
                 """).param("id", identity.id()).param("cipher", crypto.protect(identity.id(), "email", email))
                 .param("key", key).param("now", proofs.now()).update();
-        notices.deliver(email, id, "CONTACTO_CONFIRMADO", null);
+        notices.deliver(email, id, "CONTACTO_CONFIRMADO");
     }
 
     private String candidate(Stored change) {

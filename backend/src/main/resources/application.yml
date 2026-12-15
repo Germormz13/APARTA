@@ -1,6 +1,7 @@
 server:
   address: ${APP_BIND_ADDRESS:127.0.0.1}
   port: ${PORT:8080}
+  forward-headers-strategy: none
   max-http-request-header-size: 12KB
   servlet:
     session:

@@ -6,7 +6,7 @@ import { ApiError, read, write, type Config, type Dashboard, type OrderStatus, t
 import { money, orderLabels } from './format'
 import { Brand, Feedback, Heading, Loading, ModeNotice, OrderTable, SummaryCards, useResource } from './ui'
 import { NewOrder, OrderDetail } from './orders'
-import { loginPassword, passkey, StepTitle } from './account-flow'
+import { AccountOriginNotice, accountPath, loginPassword, passkey, StepTitle } from './account-flow'
 
 export function MerchantApp() {
   const session = useResource<Session>('/api/session')
@@ -62,7 +62,8 @@ export function MerchantApp() {
       <main className="content" id="main" tabIndex={-1}>
         {settings.data?.mode === 'local' && <ModeNotice />}
         {session.data.registered && !session.data.canCharge && <p role="status" className="mode-notice">
-          Puedes preparar pedidos. Para generar cobros, vincula un receptor vigente. <Link to="/cuenta">Mi cuenta</Link>
+          {settings.data?.mode === 'disabled' ? 'Puedes preparar pedidos. Los cobros están desactivados.'
+            : 'Puedes preparar pedidos. Para generar cobros, vincula un receptor vigente.'} <Link to="/cuenta">Mi cuenta</Link>
         </p>}
         {logoutError != null && <Feedback error={logoutError} />}
         <Routes>
@@ -82,7 +83,6 @@ function Login({ signedIn, config }: { signedIn: () => void; config?: Config }) 
   const [busy, setBusy] = useState(false)
   const [passwordVisible, setPasswordVisible] = useState(false)
   const [needsMfa, setNeedsMfa] = useState(false)
-  const [startOnTrustedOrigin, setStartOnTrustedOrigin] = useState(false)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -91,7 +91,6 @@ function Login({ signedIn, config }: { signedIn: () => void; config?: Config }) 
     try {
       const result = await loginPassword(String(form.get('username')), String(form.get('password')))
       if (result?.mfa) {
-        setStartOnTrustedOrigin(Boolean(config?.accountOrigin && config.accountOrigin !== window.location.origin))
         setNeedsMfa(true)
         return
       }
@@ -113,7 +112,8 @@ function Login({ signedIn, config }: { signedIn: () => void; config?: Config }) 
         {error != null && <Feedback error={error} />}
         {needsMfa ? <section className="account-card">
           <StepTitle>Verifica con tu dispositivo</StepTitle>
-          {startOnTrustedOrigin ? <a className="button primary" href={config?.accountOrigin + '/acceso-seguro'}>Continuar en localhost</a> :
+          {config?.accountOrigin && config.accountOrigin !== window.location.origin
+            ? <AccountOriginNotice config={config} path="/acceso-seguro" /> :
             <button className="button primary" disabled={busy} onClick={async () => {
               setBusy(true)
               setError(undefined)
@@ -148,10 +148,10 @@ function Login({ signedIn, config }: { signedIn: () => void; config?: Config }) 
           </button>
         </form>}
         {(config?.registration || config?.secureAccounts) && <div className="account-login-links">
-          {config.registration && <a className="button outline" href={config.accountOrigin ? config.accountOrigin + '/registro' : '/registro'}>
+          {config.registration && <a className="button outline" href={accountPath('/registro', config)}>
             <UserPlus size={18} aria-hidden="true" />Crear cuenta
           </a>}
-          {config.secureAccounts && <Link to="/recuperar">Recuperar acceso</Link>}
+          {config.secureAccounts && <a href={accountPath('/recuperar', config)}>Recuperar acceso</a>}
         </div>}
       </div>
     </main>

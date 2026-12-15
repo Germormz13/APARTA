@@ -21,7 +21,7 @@ class SessionApi {
     record Session(String name, boolean registered, boolean canCharge) {}
     record PublicConfig(String mode, String privacyUrl, String termsUrl, boolean registration,
                         boolean secureAccounts, boolean bankOnboarding, boolean bankChanges, String accountNotice,
-                        String accountOrigin) {}
+                        String accountOrigin, boolean accountCapture) {}
     record Csrf(String headerName, String token) {}
 
     @GetMapping("/api/session")
@@ -30,7 +30,7 @@ class SessionApi {
         return new Session(actor.name(),
                 principal instanceof org.springframework.security.core.Authentication authentication
                         && authentication.getPrincipal() instanceof AccountAccess.Owner,
-                actor.bankAccount() != null);
+                !accounts.cloud() && actor.bankAccount() != null);
     }
 
     @GetMapping("/api/auth/csrf")
@@ -42,6 +42,6 @@ class SessionApi {
     PublicConfig settings() {
         return new PublicConfig(config.mode(), config.privacyUrl(), config.termsUrl(), accounts.registration(),
                 accounts.accounts(), accounts.onboarding() && accounts.capture(), accounts.replacements() && accounts.capture(),
-                AccountSettings.NOTICE, accounts.accounts() ? accounts.origin() : null);
+                accounts.noticeVersion(), accounts.origin(), accounts.capture());
     }
 }
