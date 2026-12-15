@@ -3,7 +3,6 @@ package mx.aparta.provider;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.time.Clock;
-import java.util.Base64;
 import java.util.UUID;
 import mx.aparta.payments.LinkInbox;
 import mx.aparta.shared.ApiProblem;
@@ -28,7 +27,7 @@ class PeyNotificationVerifier {
     private final ObjectReader json;
 
     PeyNotificationVerifier(AppConfig config, Clock clock, LinkInbox inbox, ObjectMapper json) {
-        key = Base64.getDecoder().decode(config.webhookSecret().substring(6));
+        key = config.webhookSigningKey();
         keyId = config.peyApiKeyId();
         this.clock = clock;
         this.inbox = inbox;

@@ -129,7 +129,7 @@ public final class AccountSettings {
         if (MessageDigest.isEqual(secret, key(config.sessionSecret(), "SESSION_SECRET"))) {
             throw new IllegalStateException("APARTA_ACCOUNT_SECRET y SESSION_SECRET requieren llaves distintas.");
         }
-        if ("pey".equals(config.mode()) && MessageDigest.isEqual(secret, key(config.webhookSecret().substring(6), "WEBHOOK_SECRET"))) {
+        if ("pey".equals(config.mode()) && MessageDigest.isEqual(secret, config.webhookSigningKey())) {
             throw new IllegalStateException("APARTA_ACCOUNT_SECRET y WEBHOOK_SECRET requieren llaves distintas.");
         }
         requireHttps(config.privacyUrl(), "APARTA_PRIVACY_URL");

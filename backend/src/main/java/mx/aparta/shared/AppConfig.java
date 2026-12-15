@@ -33,13 +33,11 @@ public record AppConfig(String mode, String baseUrl, String sessionSecret, boole
         if ("pey".equals(mode)) {
             if (!https(baseUrl) || !secureCookie || localHost || !https(privacyUrl) || !https(termsUrl)
                     || !"https://api.pey.mx".equals(peyApiBaseUrl) || peyApiCredential.isBlank()
-                    || !ulid(peyApiKeyId) || !webhookSecret.startsWith("whsec_")
+                    || !ulid(peyApiKeyId)
                     || peyMinCents < 1 || peyMaxCents < peyMinCents || peyMaxCents > 100_000_000) {
                 throw new IllegalArgumentException("Configuración incompleta para habilitar pey");
             }
-            String signingKey = webhookSecret.substring(6);
-            requireKey(signingKey, "WEBHOOK_SECRET");
-            if (java.security.MessageDigest.isEqual(Base64.getDecoder().decode(signingKey),
+            if (java.security.MessageDigest.isEqual(decodeWebhookKey(webhookSecret),
                     Base64.getDecoder().decode(sessionSecret))) {
                 throw new IllegalArgumentException("WEBHOOK_SECRET y SESSION_SECRET requieren llaves distintas");
             }
@@ -52,6 +50,24 @@ public record AppConfig(String mode, String baseUrl, String sessionSecret, boole
 
     public static boolean ulid(String value) {
         return value != null && value.matches("[0-7][0-9A-HJKMNP-TV-Z]{25}");
+    }
+
+    public byte[] webhookSigningKey() {
+        return decodeWebhookKey(webhookSecret);
+    }
+
+    private static byte[] decodeWebhookKey(String value) {
+        if (value != null && value.startsWith("whsec_")) {
+            try {
+                byte[] key = Base64.getDecoder().decode(value.substring(6));
+                if (key.length >= 24 && key.length <= 64) {
+                    return key;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Report the required format without including secret material.
+            }
+        }
+        throw new IllegalArgumentException("WEBHOOK_SECRET requiere whsec_ y entre 24 y 64 bytes en Base64");
     }
 
     private static URI baseUri(String value) {

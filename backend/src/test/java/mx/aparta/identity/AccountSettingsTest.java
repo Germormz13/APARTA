@@ -112,7 +112,7 @@ class AccountSettingsTest {
         String receiver = "00000000000000000000000002";
         var config = new AppConfig("pey", ORIGIN, SESSION, true, "", "", "[]", ORIGIN + "/privacidad",
                 ORIGIN + "/terminos", "https://api.pey.mx", java.util.UUID.randomUUID().toString(), keyId,
-                "whsec_" + key((byte) 84), 1, 100000, 600);
+                "whsec_" + Base64.getEncoder().encodeToString(new byte[24]), 1, 100000, 600);
         var self = new Merchants.Actor(java.util.UUID.randomUUID(), "SELF", receiver, false);
         var owner = new Merchants.Actor(java.util.UUID.randomUUID(), "CONFIG", receiver, true);
         var other = new Merchants.Actor(java.util.UUID.randomUUID(), "Otro CONFIG", keyId, true);

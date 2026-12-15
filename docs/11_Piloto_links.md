@@ -16,6 +16,10 @@ La revisión aprobada para desarrollo y pruebas es la [SPEC 11, 1.1.0-rc.1](APAR
 
 ## Operación del laboratorio y del piloto
 
+Usar el `WEBHOOK_SECRET` emitido por pey para esa credencial, con el prefijo `whsec_` y su contenido Base64 íntegro. APARTA acepta entre 24 y 64 bytes decodificados para la firma HMAC-SHA256. Las llaves de cuentas y sesión requieren al menos 32 bytes cada una y deben ser independientes. `PeyWebhookTest` cubre el formato, los límites y la firma sobre el cuerpo original. El recorrido HTTPS en `registro-cloud.spec.ts` usa un secreto sintético de 24 bytes. [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
+
+El POST de Links de Pago se autentica con el token Bearer. El piloto utiliza además `PEY_API_KEY_ID` para cotejar los eventos y el `bankAccount` del comercio CONFIG para consultar el receptor. La emisión requiere la vinculación aprobada de A3. Omitir estos valores en Render impide arrancar en modo pey o habilitar la emisión, según el campo. [Contrato de pey](https://docs.pey.mx/openapi.json)
+
 1. Usar PostgreSQL 17 nuevo. Conservar los parámetros del registro HTTPS de la [guía 09](09_Informe_Registro_Cloud_HTTPS.md). En Render la imagen usa `infra/Dockerfile`, un host exclusivo, TLS y autodespliegue desactivado. La comprobación privada de salud es `/actuator/health`. El despliegue queda pendiente de autorización.
 2. Para el perfil HTTPS usar `APARTA_MODE=pey`, correo Resend en backend y las dos capacidades bancarias en `false`. La apertura de registro se controla exclusivamente mediante `APARTA_REGISTRATION_ENABLED`. En laboratorio, el adaptador de correo apunta al doble HTTP de loopback o a Mailpit en el perfil local.
 3. Usar el gestor de secretos para la credencial de pey, el secreto de firma y las llaves de sesión, cuentas y Resend. Mantener `PEY_API_KEY_ID`, límites inclusivos en centavos, correspondencia del receptor y evidencia de CoDi en el expediente de Operación. Ante dudas sobre el destino, dejar la emisión apagada.
