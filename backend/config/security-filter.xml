@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <Match>
+        <Bug category="SECURITY"/>
+        <Not>
+            <Or>
+                <!-- This rule inventories controller endpoints. Access is checked in SecurityConfig and PaymentFlowIT. -->
+                <Bug pattern="SPRING_ENDPOINT"/>
+                <And>
+                    <Class name="mx.aparta.provider.PeyNotificationVerifier"/>
+                    <Method name="receive"/>
+                    <Bug pattern="SERVLET_HEADER"/>
+                    <!-- The untrusted headers are verified with the payment signature and timestamp. -->
+                </And>
+                <And>
+                    <Class name="mx.aparta.identity.AccountCrypto"/>
+                    <Method name="~(username|email|label|hashPassword|normalizePassword)"/>
+                    <Bug pattern="IMPROPER_UNICODE"/>
+                    <!-- Usernames and emails allow only ASCII before case mapping. Labels reject controls. Password hashing and verification use the same NFC. -->
+                </And>
+                <And>
+                    <Class name="mx.aparta.shared.RequestGuard"/>
+                    <Method name="validCredentialsShape"/>
+                    <Bug pattern="SERVLET_PARAMETER"/>
+                    <!-- Reading credentials is intentional. Only length and presence are checked here. -->
+                </And>
+                <And>
+                    <Or>
+                        <Class name="mx.aparta.identity.SecurityConfig"/>
+                        <Class name="mx.aparta.identity.AccountLoginApi"/>
+                        <Class name="mx.aparta.identity.AccountNotices"/>
+                        <Class name="mx.aparta.payments.PaymentTransactions"/>
+                        <Class name="mx.aparta.shared.ApiErrors"/>
+                    </Or>
+                    <Bug pattern="CRLF_INJECTION_LOGS"/>
+                    <!-- The log arguments are application UUIDs, fixed reason codes or Java class names. -->
+                </And>
+            </Or>
+        </Not>
+    </Match>
+</FindBugsFilter>

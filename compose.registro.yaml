@@ -1,0 +1,13 @@
+services:
+  app:
+    extends:
+      file: infra/compose.registro-local.yaml
+      service: app
+    environment:
+      APARTA_ACCOUNT_SECRET: ${APARTA_ACCOUNT_SECRET:?Configura la llave local de cuentas}
+  correo:
+    extends:
+      file: infra/compose.registro-local.yaml
+      service: correo
+    environment:
+      MP_UI_AUTH: "operador:${APARTA_MAIL_OPERATOR_PASSWORD:?Configura la contraseña del buzón local}"

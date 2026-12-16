@@ -1,0 +1,45 @@
+name: aparta-local
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: aparta_local
+      POSTGRES_USER: aparta
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Ejecuta infra/Iniciar-local.ps1}
+    volumes:
+      - aparta_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aparta -d aparta_local"]
+      interval: 3s
+      timeout: 4s
+      retries: 18
+  app:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APARTA_LOCAL_PORT:-8080}:8080"
+    environment:
+      APARTA_MODE: local
+      APARTA_PAYMENTS_ISSUANCE_ENABLED: ${APARTA_PAYMENTS_ISSUANCE_ENABLED:-false}
+      APP_BASE_URL: http://127.0.0.1:${APARTA_LOCAL_PORT:-8080}
+      DATABASE_URL: jdbc:postgresql://db:5432/aparta_local
+      DATABASE_USER: aparta
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Ejecuta infra/Iniciar-local.ps1}
+      SESSION_SECRET: ${SESSION_SECRET:?Ejecuta infra/Iniciar-local.ps1}
+      APARTA_TEST_PASSWORD: ${APARTA_TEST_PASSWORD:?Ejecuta infra/Iniciar-local.ps1}
+      APARTA_TEST_PASSWORD_2: ${APARTA_TEST_PASSWORD_2:?Ejecuta infra/Iniciar-local.ps1}
+      APARTA_REGISTRATION_ENABLED: ${APARTA_REGISTRATION_ENABLED:-false}
+      APARTA_BANK_ONBOARDING_ENABLED: ${APARTA_BANK_ONBOARDING_ENABLED:-false}
+      APARTA_BANK_CHANGES_ENABLED: ${APARTA_BANK_CHANGES_ENABLED:-false}
+      APARTA_ORIGIN: http://localhost:${APARTA_LOCAL_PORT:-8080}
+      APARTA_RP_ID: localhost
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  aparta_db:

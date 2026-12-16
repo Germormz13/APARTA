@@ -1,0 +1,15 @@
+.git
+.github
+.env
+**/*.env
+.env.*
+compose.override.yaml
+.local
+docs
+**/node_modules
+**/target
+**/dist
+**/test-results
+**/playwright-report
+*.log
+*.dump

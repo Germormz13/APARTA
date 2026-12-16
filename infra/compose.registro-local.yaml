@@ -1,0 +1,21 @@
+services:
+  app:
+    depends_on:
+      correo:
+        condition: service_started
+    environment:
+      APARTA_MAIL_MODE: capture
+      APARTA_MAIL_HOST: correo
+  correo:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    ports:
+      - "127.0.0.1:${APARTA_MAIL_UI_PORT:-8025}:8025"
+    environment:
+      MP_ALLOWED_HOSTS: "127.0.0.1,localhost"
+      MP_MAX_AGE: 1h
+      MP_MAX_MESSAGES: 300
+      MP_DISABLE_VERSION_CHECK: "true"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
