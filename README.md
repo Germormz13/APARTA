@@ -44,4 +44,6 @@ El JAR queda en backend/target. Para Playwright, inicia el JAR en modo local, su
 
 ## Piloto HTTPS con pey y Resend
 
+Para recuperar un despliegue, configurar el piloto y comprobar el primer cobro autorizado, consulta el [manual de entrega](docs/12_Manual_de_entrega_APARTA.md). La [edición PDF](docs/12_Manual_de_entrega_APARTA.pdf) está preparada para compartir.
+
 El piloto usa una base nueva en modo `pey` y arranca con la emisión apagada. SELF conserva su registro, passkey y pedidos. El CONFIG autorizado puede compartir el enlace público de APARTA para un anticipo o saldo cuando se habilita la emisión. La página pública abre el checkout después de verificar el Link de Pago. La acreditación requiere evidencia de pey y continúa durante la pausa. [Configuración, operación, riesgos y trazabilidad de la SPEC 11](docs/11_Piloto_links.md).
