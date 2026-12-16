@@ -17,6 +17,7 @@ const linkId = '00000000000000000000000003'
 const transactionId = '00000000000000000000000004'
 const webhookKey = randomBytes(24)
 const configPassword = randomUUID()
+const peyCredential = randomUUID()
 const sessionKey = randomBytes(32).toString('base64')
 const accountKey = randomBytes(32).toString('base64')
 
@@ -42,8 +43,7 @@ function startApp(origin: string, mailPort: number, peyPort: number, registratio
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, APARTA_MODE: 'pey', APARTA_PAYMENTS_ISSUANCE_ENABLED: String(registration),
-      PEY_API_CREDENTIAL: randomUUID(), PEY_API_KEY_ID: '00000000000000000000000001',
-      PEY_VERIFIED_RECEIVER_BINDING: '00000000000000000000000001/00000000000000000000000002',
+      PEY_API_CREDENTIAL: peyCredential, PEY_API_KEY_ID: '', PEY_VERIFIED_RECEIVER_BINDING: '',
       WEBHOOK_SECRET: 'whsec_' + webhookKey.toString('base64'), PEY_MIN_CENTS: '1', PEY_MAX_CENTS: '100000',
       DATABASE_URL: database, DATABASE_USER: 'aparta',
       DATABASE_PASSWORD: process.env.APARTA_CLOUD_E2E_DB_PASSWORD ?? '', APP_BIND_ADDRESS: '127.0.0.1', PORT: '0',
@@ -176,14 +176,10 @@ test('CP01/03/07–09 · alta y reingreso HTTPS, aislamiento, reinicio y recuper
   let posted = 0
   let paidAt = 0
   const pey = createServer(async (req, res) => {
-    const bank = '00000000000000000000000002'
     const entry = { id: transactionId, transactionId, amount: 150, amountBreakdown: { base: 150 },
       datePaid: paidAt, status: 'PAID', paymentMethod: 'CODI', currency: 'MXN', payableType: 'PAYMENT_LINK', payableId: linkId }
     let result: unknown
     switch (req.url) {
-      case '/bank-account/' + bank:
-        result = { id: bank, name: 'Taller de prueba', codiStatus: 'ACTIVE' }
-        break
       case '/payment-link/create': {
         const chunks: Buffer[] = []
         for await (const chunk of req) chunks.push(chunk as Buffer)

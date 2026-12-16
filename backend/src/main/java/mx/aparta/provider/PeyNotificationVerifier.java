@@ -50,7 +50,7 @@ class PeyNotificationVerifier {
         } catch (JacksonException failure) {
             throw new ApiProblem(HttpStatus.BAD_REQUEST, "Formato de evento inválido.");
         }
-        if (event == null || !event.isObject() || !keyId.equals(event.path("apiKeyId").asText())) {
+        if (event == null || !event.isObject() || (!keyId.isEmpty() && !keyId.equals(event.path("apiKeyId").asText()))) {
             throw new ApiProblem(HttpStatus.UNAUTHORIZED, "Evento no autenticado.");
         }
         if (!"payment_link.status_updated".equals(event.path("type").asText())) {

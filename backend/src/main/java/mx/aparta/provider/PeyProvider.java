@@ -34,7 +34,7 @@ class PeyProvider implements PaymentProvider {
 
     PeyProvider(AppConfig config, Clock clock, ObjectMapper json,
                 @org.springframework.beans.factory.annotation.Value("${PEY_VERIFIED_RECEIVER_BINDING:}") String receiverBinding) {
-        this.receiverBinding = receiverBinding;
+        this.receiverBinding = config.linkReceiver(receiverBinding);
         this.config = config;
         this.clock = clock;
         this.json = json;
@@ -43,20 +43,7 @@ class PeyProvider implements PaymentProvider {
 
     @Override
     public Created create(Create request) {
-        if (!bound(config.peyApiKeyId(), request.bankAccount())) {
-            throw new Rejected();
-        }
-        JsonNode account;
-        try {
-            account = exchange("/bank-account/" + request.bankAccount(), null);
-        } catch (Uncertain failure) {
-            // The request to create a charge has not been made.
-            throw new Rejected();
-        }
-        String receiver = account.path("name").asText();
-        if (!request.bankAccount().equals(account.path("id").asText())
-                || !"ACTIVE".equals(account.path("codiStatus").asText())
-                || receiver.isBlank() || receiver.length() > 120 || receiver.chars().anyMatch(Character::isISOControl)) {
+        if (!receiverBinding.equals(request.bankAccount())) {
             throw new Rejected();
         }
         JsonNode result = exchange("/payment-link/create", Map.of(
@@ -69,7 +56,7 @@ class PeyProvider implements PaymentProvider {
         if (!AppConfig.ulid(reference) || !("https://app.pey.mx/payment-link/" + reference).equals(url)) {
             throw new Uncertain();
         }
-        return new Checkout(reference, url, receiver, clock.instant().plusSeconds(config.paySeconds()));
+        return new Checkout(reference, url, request.recipient(), clock.instant().plusSeconds(config.paySeconds()));
     }
 
     @Override
@@ -93,7 +80,9 @@ class PeyProvider implements PaymentProvider {
                 || link.path("transactionCount").asLong() != items.size()) {
             throw new Discrepancy();
         }
-        if (items.isEmpty() && !offersCodi(link.path("paymentMethods"))) {
+        // The pilot can credit only CoDi. Every method offered before payment must be supported.
+        JsonNode methods = link.path("paymentMethods");
+        if (items.isEmpty() && !(methods.isArray() && methods.size() == 1 && "CODI".equals(methods.get(0).asText()))) {
             throw new Discrepancy();
         }
         if (items.isEmpty() && ("PENDING".equals(state) || "PROCESSING".equals(state))) {
@@ -117,15 +106,6 @@ class PeyProvider implements PaymentProvider {
         Notice verified = new Notice("pey_consulta", request.attempt() + ":" + transaction, request.reference(),
                 transaction, request.bankAccount(), request.amountCents(), paid, null);
         return new Status(false, List.of(verified));
-    }
-
-    private static boolean offersCodi(JsonNode methods) {
-        if (methods.isArray()) {
-            for (JsonNode method : methods) {
-                if ("CODI".equals(method.asText())) return true;
-            }
-        }
-        return false;
     }
 
     private boolean receiverMatches(Query request, String transaction) {
@@ -154,8 +134,7 @@ class PeyProvider implements PaymentProvider {
     }
 
     private boolean bound(String keyId, String account) {
-        return config.peyApiKeyId().equals(keyId) && AppConfig.ulid(account)
-                && receiverBinding.equals(keyId + "/" + account);
+        return config.paymentKeyReference().equals(keyId) && receiverBinding.equals(account);
     }
 
     private static boolean settled(JsonNode entry, Query request, String transaction) {

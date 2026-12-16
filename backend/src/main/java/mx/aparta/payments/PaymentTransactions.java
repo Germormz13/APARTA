@@ -89,7 +89,7 @@ class PaymentTransactions {
         }
         UUID id = UUID.randomUUID();
         Attempt attempt = store.create(id, orderId, key, type, amount, config.mode(), actor.bankAccount(),
-                actor.name(), links.hash(id), clock.instant(), requested, config.peyApiKeyId());
+                actor.name(), links.hash(id), clock.instant(), requested, config.paymentKeyReference());
         audit.record(actor.id(), orderId, id, "COBRO_SOLICITADO", null, attempt.status().name(), null);
         return new Reservation(attempt, true);
     }

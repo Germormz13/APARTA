@@ -107,6 +107,22 @@ class AccountSettingsTest {
     }
 
     @Test
+    void singleMerchantLinksRequireNeitherProviderIdentifier() {
+        var config = new AppConfig("pey", ORIGIN, SESSION, true, "", "", "[]", ORIGIN + "/privacidad",
+                ORIGIN + "/terminos", "https://api.pey.mx", "synthetic-credential", "",
+                "whsec_" + Base64.getEncoder().encodeToString(new byte[24]), 1, 100, 600);
+        var policy = new IssuancePolicy(config, "true", "");
+        var merchant = new Merchants.Provisioned(java.util.UUID.randomUUID(), "piloto", "Piloto", "", null);
+        policy.checkConfiguredReceiver(java.util.List.of(merchant));
+        String receiver = policy.merchantReceiver(null);
+        assertThat(config.paymentKeyReference()).hasSize(26).doesNotContain("synthetic");
+        assertThat(policy.canIssue(new Merchants.Actor(merchant.id(), "Piloto", receiver, true))).isTrue();
+        assertThat(policy.canIssue(new Merchants.Actor(merchant.id(), "SELF", receiver, false))).isFalse();
+        org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+                .isThrownBy(() -> policy.checkConfiguredReceiver(java.util.List.of(merchant, merchant)));
+    }
+
+    @Test
     void pilotRegistrationAndIssuanceHaveIndependentSwitches() {
         String keyId = "00000000000000000000000001";
         String receiver = "00000000000000000000000002";
@@ -122,6 +138,18 @@ class AccountSettingsTest {
             assertThat(policy.canIssue(self)).isFalse();
             assertThat(policy.canIssue(other)).isFalse();
             assertThat(policy.canIssue(owner)).isEqualTo(Boolean.parseBoolean(flag));
+            var configured = new Merchants.Provisioned(owner.id(), "piloto", "Piloto", "", receiver);
+            policy.checkConfiguredReceiver(java.util.List.of(configured));
+            if (policy.enabled()) {
+                for (var invalid : java.util.List.of(java.util.List.<Merchants.Provisioned>of(),
+                        java.util.List.of(configured, configured))) {
+                    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+                            .isThrownBy(() -> policy.checkConfiguredReceiver(invalid))
+                            .withMessageContaining("APARTA_MERCHANTS_JSON");
+                }
+            } else {
+                policy.checkConfiguredReceiver(java.util.List.of());
+            }
         }
         org.assertj.core.api.Assertions.assertThatIllegalArgumentException().isThrownBy(() ->
                 new IssuancePolicy(config, "yes", keyId + "/" + receiver));

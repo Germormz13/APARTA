@@ -28,18 +28,20 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
     private final PasswordEncoder encoder;
     private final ReceiverRecords receivers;
     private final AccountIdentifiers identifiers;
+    private final IssuancePolicy issuance;
 
     public record Actor(UUID id, String name, String bankAccount, boolean provisioned) {}
     record Provisioned(UUID id, String login, String displayName, String passwordHash, String bankAccount) {}
 
     public Merchants(JdbcClient jdbc, AppConfig config, ObjectMapper json, PasswordEncoder encoder,
-                     ReceiverRecords receivers, AccountIdentifiers identifiers) {
+                     ReceiverRecords receivers, AccountIdentifiers identifiers, IssuancePolicy issuance) {
         this.jdbc = jdbc;
         this.config = config;
         this.json = json;
         this.encoder = encoder;
         this.receivers = receivers;
         this.identifiers = identifiers;
+        this.issuance = issuance;
     }
 
     @Override
@@ -49,9 +51,11 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
                 .param("mode", config.mode()).update();
         String storedMode = jdbc.sql("SELECT mode FROM aparta_environment FOR UPDATE").query(String.class).single();
         if (!storedMode.equals(config.mode())) {
-            throw new IllegalStateException("El modo de la aplicación no corresponde a la base de datos");
+            throw new IllegalStateException("APARTA_MODE no corresponde al modo registrado en PostgreSQL. "
+                    + "Usa la base del ambiente seleccionado.");
         }
         List<Provisioned> accounts = configuration();
+        issuance.checkConfiguredReceiver(accounts);
         if (!config.mode().equals("disabled") && accounts.isEmpty()) {
             throw new IllegalStateException("Configura al menos un comercio para el ambiente");
         }
@@ -60,8 +64,7 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
             if (account.id() == null || account.login() == null || !normalize(account.login()).matches("[a-z0-9._@+\\-]{3,120}")
                     || account.displayName() == null || account.displayName().isBlank()
                     || account.displayName().length() > 120 || account.displayName().chars().anyMatch(Character::isISOControl)
-                    || account.passwordHash() == null || !account.passwordHash().matches("\\$2[aby]\\$(1[2-5])\\$[./0-9A-Za-z]{53}")
-                    || (config.mode().equals("pey") && !AppConfig.ulid(account.bankAccount()))) {
+                    || account.passwordHash() == null || !account.passwordHash().matches("\\$2[aby]\\$(1[2-5])\\$[./0-9A-Za-z]{53}")) {
                 throw new IllegalArgumentException("La configuración de un comercio es inválida");
             }
             String login = normalize(account.login());
@@ -77,7 +80,7 @@ public class Merchants implements ApplicationRunner, UserDetailsService {
                     WHERE merchants.origin='CONFIG'
                     """).param("id", account.id()).param("login", login)
                     .param("name", account.displayName().strip()).param("hash", account.passwordHash())
-                    .param("bank", account.bankAccount()).update();
+                    .param("bank", issuance.merchantReceiver(account.bankAccount())).update();
             if (provisioned != 1) {
                 throw new IllegalStateException("El comercio configurado coincide con una cuenta registrada");
             }

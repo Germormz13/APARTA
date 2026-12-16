@@ -32,10 +32,18 @@ public record AppConfig(String mode, String baseUrl, String sessionSecret, boole
         }
         if ("pey".equals(mode)) {
             if (!https(baseUrl) || !secureCookie || localHost || !https(privacyUrl) || !https(termsUrl)
-                    || !"https://api.pey.mx".equals(peyApiBaseUrl) || peyApiCredential.isBlank()
-                    || !ulid(peyApiKeyId)
                     || peyMinCents < 1 || peyMaxCents < peyMinCents || peyMaxCents > 100_000_000) {
-                throw new IllegalArgumentException("Configuración incompleta para habilitar pey");
+                throw new IllegalArgumentException("Revisa APP_BASE_URL, SESSION_COOKIE_SECURE, APARTA_PRIVACY_URL, "
+                        + "APARTA_TERMS_URL y los límites PEY_MIN_CENTS/PEY_MAX_CENTS");
+            }
+            if (!"https://api.pey.mx".equals(peyApiBaseUrl)) {
+                throw new IllegalArgumentException("PEY_API_BASE_URL debe ser https://api.pey.mx");
+            }
+            if (peyApiCredential.isBlank()) {
+                throw new IllegalArgumentException("Falta PEY_API_CREDENTIAL");
+            }
+            if (!peyApiKeyId.isEmpty() && !ulid(peyApiKeyId)) {
+                throw new IllegalArgumentException("PEY_API_KEY_ID requiere el ULID de la credencial de pey");
             }
             if (java.security.MessageDigest.isEqual(decodeWebhookKey(webhookSecret),
                     Base64.getDecoder().decode(sessionSecret))) {
@@ -46,6 +54,21 @@ public record AppConfig(String mode, String baseUrl, String sessionSecret, boole
 
     public String origin() {
         return baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+    }
+
+    // V3 reserves 26 characters for the credential reference. Keep legacy references readable.
+    public String paymentKeyReference() {
+        if (!peyApiKeyId.isEmpty() || peyApiCredential.isEmpty()) return peyApiKeyId;
+        return "k:" + Secrets.sha256(Secrets.utf8(peyApiCredential)).substring(0, 24);
+    }
+
+    public String linkReceiver(String binding) {
+        if (binding.isEmpty()) return "pey-link:" + paymentKeyReference();
+        String prefix = peyApiKeyId + "/";
+        if (!ulid(peyApiKeyId) || !binding.startsWith(prefix) || !ulid(binding.substring(prefix.length()))) {
+            throw new IllegalArgumentException("Revisa la vinculación heredada PEY_VERIFIED_RECEIVER_BINDING");
+        }
+        return binding.substring(prefix.length());
     }
 
     public static boolean ulid(String value) {

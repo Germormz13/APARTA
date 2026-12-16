@@ -28,7 +28,6 @@ public class CloudBrowserFixture {
         }
         String configPassword = Objects.requireNonNull(System.getenv("APARTA_CLOUD_E2E_CONFIG_PASSWORD"));
         var merchant = Map.of("id", "33a51766-3c15-402a-a830-c1049b56a947", "login", "comercio-config",
-                "bankAccount", "00000000000000000000000002",
                 "displayName", "Comercio CONFIG sintético", "passwordHash", new BCryptPasswordEncoder(12).encode(configPassword));
         var application = new SpringApplication(ApartaApplication.class, CloudBrowserFixture.class,
                 mx.aparta.provider.PeyBrowserFixture.class);

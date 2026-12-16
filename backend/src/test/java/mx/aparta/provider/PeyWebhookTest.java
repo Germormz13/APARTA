@@ -35,10 +35,14 @@ class PeyWebhookTest {
             clock, inbox, new ObjectMapper());
 
     private static AppConfig config(String webhookSecret) {
+        return config(webhookSecret, KEY_ID);
+    }
+
+    private static AppConfig config(String webhookSecret, String keyId) {
         String origin = "https://aparta.example";
         String session = Base64.getEncoder().encodeToString(new SecureRandom().generateSeed(32));
         return new AppConfig("pey", origin, session, true, "", "", "[]", origin + "/privacidad",
-                origin + "/terminos", "https://api.pey.mx", UUID.randomUUID().toString(), KEY_ID,
+                origin + "/terminos", "https://api.pey.mx", UUID.randomUUID().toString(), keyId,
                 webhookSecret, 1, 10000, 600);
     }
 
@@ -57,6 +61,17 @@ class PeyWebhookTest {
             assertThatThrownBy(() -> config(invalid)).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("WEBHOOK_SECRET").hasMessageNotContaining(invalid);
         }
+    }
+
+    @Test
+    void authenticatesWithTheWebhookSecretWhenNoProviderKeyIdIsConfigured() throws Exception {
+        var verifier = new PeyNotificationVerifier(config(secret(key), ""), clock, inbox, new ObjectMapper());
+        assertThatThrownBy(() -> verifier.receive(request(KEY_ID, clock.instant().getEpochSecond(), false)))
+                .isInstanceOf(ApiProblem.class);
+        verifyNoInteractions(inbox);
+        verifier.receive(request(KEY_ID, clock.instant().getEpochSecond(), true));
+        verify(inbox).receive(eq("msg_fixture"), argThat(hash -> hash.length() == 64), eq(attempt), eq(RECEIVER),
+                eq("01M3QR8H0RH0XBCKYYD242YXNV"), eq(true));
     }
 
     @Test

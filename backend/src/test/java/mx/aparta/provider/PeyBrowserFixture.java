@@ -15,7 +15,7 @@ public class PeyBrowserFixture {
     @Primary
     PaymentProvider loopbackAdapter(AppConfig config, Clock clock, ObjectMapper json,
                                     @Value("${APARTA_CLOUD_E2E_PEY_PORT}") int port,
-                                    @Value("${PEY_VERIFIED_RECEIVER_BINDING}") String binding) {
+                                    @Value("${PEY_VERIFIED_RECEIVER_BINDING:}") String binding) {
         String endpoint = "http://127.0.0.1:" + port;
         AppConfig local = new AppConfig("local", endpoint, config.sessionSecret(), false, "", "", "[]",
                 "", "", endpoint, config.peyApiCredential(), config.peyApiKeyId(), "", 0, 0, config.paySeconds());

@@ -22,7 +22,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 class PeyProviderTest {
-    private static final String BANK = "01JBAVWE4NS5TGXHWGMX3KH23Q";
     private static final String LINK = "00000000000000000000000001";
     private static final String TX = "01M3QR8H0RH0XBCKYYD242YXNV";
     private final ObjectMapper json = new ObjectMapper();
@@ -33,23 +32,25 @@ class PeyProviderTest {
         AtomicReference<JsonNode> posted = new AtomicReference<>();
         String returnUrl = "https://aparta.test/p#synthetic";
         UUID attempt = UUID.randomUUID();
-        String key = "00000000000000000000000002";
         String detail = """
                 {"id":"%s","status":"PAID","paymentMethod":"CODI","currency":"MXN","payableType":"PAYMENT_LINK",
                  "payableId":"%s","amount":602.05,"amountBreakdown":{"base":600.05,"fee":2},"datePaid":1792767600}
                 """.formatted(TX, LINK);
         AtomicReference<String> evidence = new AtomicReference<>(detail);
         AtomicReference<String> url = new AtomicReference<>("https://app.pey.mx/payment-link/" + LINK);
+        AtomicReference<String> pendingMethods = new AtomicReference<>();
         fixture.createContext("/", request -> {
             String path = request.getRequestURI().getPath();
             switch (path) {
-                case "/bank-account/" + BANK -> answer(request, """
-                        {"id":"%s","name":"Comercio sintético","codiStatus":"ACTIVE"}""".formatted(BANK));
                 case "/payment-link/create" -> {
                     posted.set(json.readTree(request.getRequestBody()));
                     answer(request, json.writeValueAsString(java.util.Map.of("id", LINK, "url", url.get())));
                 }
-                case "/payment-link/" + LINK -> answer(request, """
+                case "/payment-link/" + LINK -> answer(request, pendingMethods.get() != null ? """
+                        {"id":"%s","clientReferenceId":"%s","successUrl":"%s","backUrl":"%s",
+                         "hasTip":false,"isMultiplePayments":false,"status":"PENDING","amount":600.05,
+                         "transactionCount":0,"transactions":[],"paymentMethods":%s}
+                        """.formatted(LINK, attempt, returnUrl, returnUrl, pendingMethods.get()) : """
                         {"id":"%s","clientReferenceId":"%s","successUrl":"%s","backUrl":"%s",
                          "hasTip":false,"isMultiplePayments":false,"status":"PAID","amount":600.05,"remainingAmount":0,
                          "transactionCount":1,"transactions":[{"transactionId":"%s","paymentMethod":"CODI",
@@ -67,21 +68,31 @@ class PeyProviderTest {
         try {
             String endpoint = "http://127.0.0.1:" + fixture.getAddress().getPort();
             String secret = Base64.getEncoder().encodeToString(new SecureRandom().generateSeed(32));
-            PeyProvider provider = new PeyProvider(new AppConfig("local", endpoint, secret, false, "", "", "[]",
-                    "", "", endpoint, secret, key, "", 0, 0, 600),
-                    Clock.fixed(Instant.parse("2026-10-23T15:00:00Z"), ZoneOffset.UTC), json, key + "/" + BANK);
-            var command = new PaymentProvider.Create(attempt, 60_005, BANK, "Prueba", returnUrl);
+            AppConfig config = new AppConfig("local", endpoint, secret, false, "", "", "[]",
+                    "", "", endpoint, secret, "", "", 0, 0, 600);
+            String key = config.paymentKeyReference();
+            String receiver = config.linkReceiver("");
+            PeyProvider provider = new PeyProvider(config,
+                    Clock.fixed(Instant.parse("2026-10-23T15:00:00Z"), ZoneOffset.UTC), json, "");
+            var command = new PaymentProvider.Create(attempt, 60_005, receiver, "Prueba", returnUrl);
             PaymentProvider.Created created = provider.create(command);
             assertThat(created.reference()).isEqualTo(LINK);
+            assertThat(created.recipient()).isEqualTo("Prueba");
             assertThat(created.checkoutUrl()).isEqualTo(url.get());
             assertThat(posted.get().path("amount").asText()).isEqualTo("600.05");
             assertThat(posted.get().has("bankAccountId")).isFalse();
+            assertThat(posted.get().has("apiKeyId")).isFalse();
             assertThat(posted.get().path("clientReferenceId").asText()).isEqualTo(attempt.toString());
             assertThat(posted.get().path("hasTip").asText()).isEqualTo("false");
             assertThat(posted.get().path("isMultiplePayments").asText()).isEqualTo("false");
-            var query = new PaymentProvider.Query(attempt, LINK, BANK, 60_005, returnUrl, key);
+            var query = new PaymentProvider.Query(attempt, LINK, receiver, 60_005, returnUrl, key);
+            pendingMethods.set("[\"CODI\"]");
+            assertThat(provider.query(query).notices()).isEmpty();
+            pendingMethods.set("[\"CODI\",\"CARD\"]");
+            assertThatThrownBy(() -> provider.query(query)).isInstanceOf(PaymentProvider.Discrepancy.class);
+            pendingMethods.set(null);
             assertThat(provider.query(query).notices()).singleElement().satisfies(event -> {
-                assertThat(event.bankAccount()).isEqualTo(BANK);
+                assertThat(event.bankAccount()).isEqualTo(receiver);
                 assertThat(event.transaction()).isEqualTo(TX);
                 assertThat(event.cents()).isEqualTo(60_005);
             });
